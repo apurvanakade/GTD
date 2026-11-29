@@ -3857,11 +3857,11 @@ def test_without_a_key_nothing_is_understood_and_nothing_asks(client, conn):
 def test_understand_reads_a_line_into_the_forms_fields(client, conn, fake_ai):
     seed(conn)
     assert "<body data-ai" in client.get("/inbox").get_data(as_text=True)
-    fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "recur": "Monthly", "remind": "2026-10-31 09:00",
+    fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "remind": "2026-10-31 09:00",
                              "project": "kitchen", "contexts": ["@Errands", "morning"], "category": "home", "list": "waiting"}
-    assert understand(client, "pay rent on the 1st every month, remind me the day before") == {
+    assert understand(client, "pay rent on the 1st, remind me the day before, waiting") == {
         "title": "pay rent", "due_date": "2026-11-01", "remind_at": "2026-10-31 09:00", "project_id": "1",
-        "step": "waiting", "contexts": ["errands", "morning"], "category": "Home"}  # waiting: no repeat (its box is off)
+        "step": "waiting", "contexts": ["errands", "morning"], "category": "Home"}
     sent = fake_ai.calls[0]
     assert sent["model"] == "claude-haiku-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
     assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
@@ -3875,6 +3875,12 @@ def test_understand_reads_a_line_into_the_forms_fields(client, conn, fake_ai):
         "title": "water plants", "recur": "every 3 days", "project_id": "h0", "step": "next"}
     fake_ai.answer = READ | {"title": "book flights", "project": "Kitchen", "list": "someday"}  # a project has no someday
     assert understand(client, "book flights for the kitchen someday") == {"title": "book flights", "project_id": "1"}
+    fake_ai.answer = READ | {"title": "water plants", "recur": "weekly", "project": "Kitchen", "list": "someday"}
+    assert understand(client, "water plants weekly, kitchen, someday") == {  # a later step: its Repeats box is on
+        "title": "water plants", "recur": "weekly", "project_id": "1"}
+    # A leading "Category: " read as the category leaves the title, or the label would say it twice.
+    fake_ai.answer = READ | {"title": "Discrete Math: grade hw", "category": "discrete math"}
+    assert understand(client, "Discrete Math: grade hw") == {"title": "grade hw", "category": "Discrete Math"}
 
 
 @pytest.mark.parametrize("answer", [
@@ -3885,6 +3891,10 @@ def test_understand_reads_a_line_into_the_forms_fields(client, conn, fake_ai):
     {"title": "pay rent", "project": "Garden"}, {"title": "pay rent", "project": "Done proj"},  # no such open project
     {"title": "pay rent", "contexts": ["nowhere"]}, {"title": "pay rent", "category": "Money"},
     {"title": "pay rent", "list": "later"}, {"title": "pay rent", "contexts": "errands"},
+    {"title": "call"},  # reworded, nothing read out of it
+    {"title": "pay rent", "recur": "monthly", "list": "waiting"},  # a waiting or someday task's Repeats box is off
+    {"title": "pay rent", "recur": "monthly", "list": "someday"},
+    {"title": "Errands: call mum", "category": "Home"},  # a leading category the answer doesn't take
 ])
 def test_an_answer_that_cant_be_used_leaves_the_line_as_typed(client, conn, fake_ai, answer):
     """Nothing typed is lost: the words of a field that can't be set would be gone from the title."""

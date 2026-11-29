@@ -451,8 +451,9 @@ def understand(line):
             read["project_id"] = "h0"
         if said["due"]:
             read["due_date"] = dates.parse(said["due"], today()).isoformat()
-        if said["recur"] and read.get("step") not in ("waiting", "someday"):  # their Repeats box is off
-            read["recur"] = said["recur"].lower() if recur.parse(said["recur"]) else None
+        if said["recur"]:  # a waiting or someday task's Repeats box is off: those words can't be set
+            ok = recur.parse(said["recur"]) and read.get("step") not in ("waiting", "someday")
+            read["recur"] = said["recur"].lower() if ok else None
         if said["remind"]:
             when = dates.parse_when(said["remind"], local_now())
             read["remind_at"] = when.strftime("%Y-%m-%d %H:%M") if when > local_now() else None
@@ -462,7 +463,11 @@ def understand(line):
             read["category"] = categories[said["category"].lower()]
     except (KeyError, AttributeError, TypeError):  # no such project, context, category or list; a date not read
         return {}
-    if None in read.values() or (len(read) == 1 and read["title"] == " ".join(line.split())):
+    if "category" in read and (m := CATEGORY_LEAD.match(read["title"])):  # "Discrete Math: grade hw"
+        if m[1].lower() != read["category"].lower():  # two categories: the box would leave the lead as words
+            return {}
+        read["title"] = m[2]  # its box takes it, or the label would say it twice
+    if None in read.values() or len(read) == 1:  # nothing read out of it, even if Claude reworded it
         return {}
     return read
 

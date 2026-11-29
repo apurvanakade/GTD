@@ -165,6 +165,29 @@ def test_smart_add_fills_the_form_and_waits_for_a_second_enter(page, live, conn,
     title.fill("call mum")
     title.press("Enter")
     page.wait_for_selector("li.task >> text=call mum")
+    # A field the form can't take: added at once, as typed. A category already in its box is one.
+    fake_ai.answer = read | {"title": "grade hw", "category": "Discrete Math"}
+    page.click("main form.capture")  # lands in the category box
+    page.keyboard.type("Home")
+    title.fill("grade hw for Discrete Math")
+    title.press("Enter")
+    page.wait_for_selector("li.task >> text=Home: grade hw for Discrete Math")
+    # The Repeats box as File to and Step leave it: on Someday's line (H0 someday, Repeats off) a project makes it
+    # a later step, so the repeat is set; on Waiting's (H0 waiting) a project keeps it waiting, Repeats stays off,
+    # and the form goes back to H0 waiting and adds the line as typed.
+    fake_ai.answer = read | {"title": "water plants", "recur": "weekly", "project": "Kitchen"}
+    page.goto(live + "/someday")
+    title.fill("water plants every week in the kitchen")
+    title.press("Enter")
+    page.wait_for_function("document.querySelector('main form.capture input[name=title]').value === 'water plants'")
+    assert [form.locator(f"[name={n}]").input_value() for n in ("project_id", "step", "recur")] == ["1", "later", "weekly"]
+    assert form.locator("[name=recur]").is_enabled()
+    page.goto(live + "/waiting")
+    title.fill("water plants every week in the kitchen")
+    title.press("Enter")
+    page.wait_for_selector("li.task >> text=water plants every week in the kitchen")
+    t = next(t for t in db.tasks_with_step(conn, "waiting") if t["title"].startswith("water plants"))
+    assert (t["title"], t["project_id"], t["recur"]) == ("water plants every week in the kitchen", None, None)
     fake_ai.error = TimeoutError("slow")
     page.goto(live + "/projects")
     page.click(".add-inbox")

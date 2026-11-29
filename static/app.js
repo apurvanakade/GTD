@@ -293,19 +293,46 @@ if ('ai' in document.body.dataset) {
     title.readOnly = false;
     f.classList.remove('understanding');
     f.dataset.understood = '';
-    if (!read.title) return e.submitter ? f.requestSubmit(e.submitter) : f.requestSubmit();
+    const asTyped = () => e.submitter ? f.requestSubmit(e.submitter) : f.requestSubmit();
+    if (!read.title) return asTyped();
+    // Nothing typed is lost: the title changes only once every field read can be set here (its box there, on and
+    // offering the value); else the line is added as typed. File to and Step go first, since they turn Repeats on
+    // or off (fitStep()); if what's after them can't be set, they go back to what they were.
+    const can = (name, value) => {
+      const el = f.elements[name];
+      return !!el && !el.disabled && (!el.options || [...el.options].some(o => o.value === value && !o.disabled));
+    };
     const set = (name, value, event) => {
       const el = f.elements[name];
-      if (value == null || !el || el.disabled || (el.options && ![...el.options].some(o => o.value === value && !o.disabled))) return;
       el.value = value;
-      if (event) el.dispatchEvent(new Event(event, {bubbles: true}));
+      el.dispatchEvent(new Event(event, {bubbles: true}));
     };
+    const cat = f.elements.category, boxes = [...f.querySelectorAll('input[name=context]')];
+    if (read.category != null && !(can('category', read.category)
+        && (!cat.value.trim() || cat.value.trim().toLowerCase() === read.category.toLowerCase()))
+        || read.contexts?.some(name => !boxes.some(b => b.value === name && !b.disabled))) return asTyped();
+    const to = f.elements.project_id, step = f.elements.step;
+    const was = {to: to?.value, kind: to?.dataset.kind, step: step?.value};
+    const undo = () => {
+      if (to) {
+        to.value = was.to;
+        if (was.kind === undefined) delete to.dataset.kind; else to.dataset.kind = was.kind;
+      }
+      if (step) step.value = was.step;
+      fitStep(f);
+      return asTyped();
+    };
+    for (const name of ['project_id', 'step']) {
+      if (read[name] == null) continue;
+      if (!can(name, read[name])) return undo();
+      set(name, read[name], 'change');  // fitStep() follows: its steps, Repeats on or off
+    }
+    const dated = ['due_date', 'recur', 'remind_at'].filter(name => read[name] != null);
+    if (dated.some(name => !can(name, read[name]))) return undo();
     title.value = read.title;
-    if (!f.elements.category?.value) set('category', read.category);
-    set('project_id', read.project_id, 'change');  // fitStep() follows: its steps, Repeats on or off
-    set('step', read.step, 'change');
-    for (const name of ['due_date', 'recur', 'remind_at']) set(name, read[name], 'input');  // their previews follow
-    for (const box of f.querySelectorAll('input[name=context]')) if (read.contexts?.includes(box.value)) box.checked = true;
+    if (read.category != null) cat.value = read.category;
+    for (const name of dated) set(name, read[name], 'input');  // their previews follow
+    for (const box of boxes) if (read.contexts?.includes(box.value)) box.checked = true;
     title.focus();
   }, true);
   document.addEventListener('reset', e => { delete e.target.dataset.understood; });
