@@ -1,12 +1,15 @@
+import json
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import jinja2
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import ai  # noqa: E402
 import db  # noqa: E402
 from app import app  # noqa: E402
 
@@ -20,6 +23,37 @@ def client(tmp_path):
     app.jinja_env.undefined = jinja2.StrictUndefined  # a typo in a template fails instead of rendering blank
     with app.test_client() as c:
         yield c
+
+
+@pytest.fixture(autouse=True)
+def offline(monkeypatch):
+    """No test calls the real API, whatever the shell's environment holds."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+class FakeAI:
+    """Stands in for anthropic.Anthropic: `messages.create()` records its arguments in `calls` and answers with
+    `answer` as the JSON text of a response (after a thinking block, as the real one's), raises `error` if set, or
+    stops with `stop_reason`."""
+
+    def __init__(self):
+        self.answer, self.calls, self.error, self.stop_reason = {}, [], None, "end_turn"
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return SimpleNamespace(stop_reason=self.stop_reason, content=[
+            SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=json.dumps(self.answer))])
+
+
+@pytest.fixture
+def fake_ai(monkeypatch):
+    """The app with an API key, its client a FakeAI (ai.client is the seam)."""
+    fake = FakeAI()
+    monkeypatch.setattr(ai, "client", lambda: fake)
+    return fake
 
 
 @pytest.fixture

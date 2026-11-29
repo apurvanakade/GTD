@@ -137,6 +137,74 @@ def test_done_then_project_opens_the_project_to_pick_next(page, live, conn):
     assert db.get_task(conn, 2)["state"] == "done"
 
 
+def test_smart_add_fills_the_form_and_waits_for_a_second_enter(page, live, conn, fake_ai):
+    read = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
+    fake_ai.answer = read | {"title": "pay rent", "due": "2026-11-01", "recur": "monthly", "project": "Kitchen",
+                             "contexts": ["errands"], "category": "Home"}
+    page.goto(live + "/inbox")
+    title = page.locator("main form.capture input[name=title]")
+    title.fill("pay rent on the 1st every month")
+    title.press("Enter")
+    page.wait_for_function("document.querySelector('main form.capture input[name=title]').value === 'pay rent'")
+    form = page.locator("main form.capture")
+    assert [form.locator(f"[name={n}]").input_value() for n in ("category", "due_date", "recur", "project_id", "step")] \
+        == ["Home", "2026-11-01", "monthly", "1", "later"]  # into a project: a later step, next stays a choice
+    assert form.locator("input[name=context][value=errands]").is_checked()
+    page.wait_for_selector("main form.capture .hint.when[data-parse=due] >> text=Sun Nov 1")  # its preview follows
+    assert title.evaluate("el => el === document.activeElement") and len(fake_ai.calls) == 1
+    assert not any(t["title"].startswith("pay rent") for t in db.tasks_with_step(conn, "later"))  # not added yet
+    form.locator("input[name=due_date]").fill("nov 2")  # what was read can be corrected
+    title.press("Enter")
+    page.wait_for_selector(".flashes >> text=Added to Kitchen: Home: pay rent")
+    t = next(t for t in db.project_tasks(conn, 1) if t["title"] == "pay rent")
+    assert (t["due_date"], t["recur"], t["contexts"], t["step"]) == ("2026-11-02", "monthly", "errands", "later")
+    assert len(fake_ai.calls) == 1  # asked once
+    # Nothing to read out, or no answer: added at once, as typed. The capture dialog too.
+    fake_ai.answer = read | {"title": "call mum"}
+    title = page.locator("main form.capture input[name=title]")
+    title.fill("call mum")
+    title.press("Enter")
+    page.wait_for_selector("li.task >> text=call mum")
+    # A field the form can't take: added at once, as typed. A category already in its box is one.
+    fake_ai.answer = read | {"title": "grade hw", "category": "Discrete Math"}
+    page.click("main form.capture")  # lands in the category box
+    page.keyboard.type("Home")
+    title.fill("grade hw for Discrete Math")
+    title.press("Enter")
+    page.wait_for_selector("li.task >> text=Home: grade hw for Discrete Math")
+    # The Repeats box as File to and Step leave it: on Someday's line (H0 someday, Repeats off) a project makes it
+    # a later step, so the repeat is set; on Waiting's (H0 waiting) a project keeps it waiting, Repeats stays off,
+    # and the form goes back to H0 waiting and adds the line as typed.
+    fake_ai.answer = read | {"title": "water plants", "recur": "weekly", "project": "Kitchen"}
+    page.goto(live + "/someday")
+    title.fill("water plants every week in the kitchen")
+    title.press("Enter")
+    page.wait_for_function("document.querySelector('main form.capture input[name=title]').value === 'water plants'")
+    assert [form.locator(f"[name={n}]").input_value() for n in ("project_id", "step", "recur")] == ["1", "later", "weekly"]
+    assert form.locator("[name=recur]").is_enabled()
+    page.goto(live + "/waiting")
+    title.fill("water plants every week in the kitchen")
+    title.press("Enter")
+    page.wait_for_selector("li.task >> text=water plants every week in the kitchen")
+    t = next(t for t in db.tasks_with_step(conn, "waiting") if t["title"].startswith("water plants"))
+    assert (t["title"], t["project_id"], t["recur"]) == ("water plants every week in the kitchen", None, None)
+    fake_ai.error = TimeoutError("slow")
+    page.goto(live + "/projects")
+    page.click(".add-inbox")
+    page.fill(".capture-dialog input[name=title]", "ring the bank on friday")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(".flashes >> text=Added to the inbox: ring the bank on friday")
+    fake_ai.error, fake_ai.answer = None, read | {"title": "ring Sam", "list": "waiting"}
+    page.click(".add-inbox")
+    page.fill(".capture-dialog input[name=title]", "waiting for Sam to ring")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('.capture-dialog input[name=title]').value === 'ring Sam'")
+    assert page.locator(".capture-dialog [name=project_id]").input_value() == "h0"
+    assert page.locator(".capture-dialog [name=step]").input_value() == "waiting"
+    page.keyboard.press("Enter")
+    page.wait_for_selector(".flashes >> text=Added to Waiting: ring Sam")
+
+
 def test_plus_inbox_dialog_captures(page, live, conn):
     page.goto(live + "/projects")
     page.click(".add-inbox")

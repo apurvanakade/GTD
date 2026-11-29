@@ -11,7 +11,7 @@
 {#- A record's parent, where Ctrl+↑ goes (app.js): a step's project, a project's list, a horizon's card… #}
 {% if up is defined %}<link rel="up" href="{{ up }}">{% endif %}
 </head>
-<body{% if embed %} class="embed"{% endif %} data-contexts="{{ contexts|map(attribute='name')|join(' ') }}" data-categories="{{ categories|tojson|forceescape }}">
+<body{% if ai %} data-ai{% endif %}{% if embed %} class="embed"{% endif %} data-contexts="{{ contexts|map(attribute='name')|join(' ') }}" data-categories="{{ categories|tojson|forceescape }}">
 {#- In a frame (an overlay) the page is the record alone: no nav, bar, pill or dialogs. #}
 {# One list drives both the key handler and the help overlay. #}
 {% set go_keys = [('t', url_for('timer_view'), 'Timer'), ('c', url_for('calendar_view'), 'Calendar'),
