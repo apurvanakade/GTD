@@ -40,6 +40,7 @@
 {% block body %}
 {#- New ideas: the page's add line, first on the page, as on Horizons. #}
 {% if step == 'creative' %}{{ add_form(url_for('someday_add'), 'Someday I might…') }}{% endif %}
+{% if ai %}{% include "_review_summary.html" %}{% endif %}
 <div class="review-page">
 <aside class="review-steps">
   {% for phase, rows in phases %}

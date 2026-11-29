@@ -4,7 +4,7 @@ import re
 import sqlite3
 import zlib
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import fuzzy
 import recur
@@ -826,6 +826,20 @@ def projects_to_review(c):
     """The weekly review's project step: the open projects, flagged ones (⚠) first, then in Projects' order (a ✓
     moves none)."""
     return sorted(projects(c), key=lambda p: not p["warning"])
+
+
+def review_digest(c, today, since, days=14):
+    """The week's facts, for the weekly review's summary (app.py): tasks `done` since `since` (a repeat's latest
+    only) and `done_projects`, what is `overdue`, the `flagged` (⚠) projects, the `waiting` tasks, the `someday`
+    ideas up for review, the open dated tasks `ahead` (today to `days` on; not a someday's tickler) and how many
+    items the `inbox` holds. Rows, as the review's own steps list them."""
+    ahead = c.execute(f"""{TASK_SELECT} WHERE t.state = 'open' AND t.due_date BETWEEN ? AND ?
+        AND coalesce(t.step, '') != 'someday' AND (t.project_id IS NULL OR {OPEN_PROJECT}) ORDER BY t.due_date, t.id""",
+                      (today.isoformat(), (today + timedelta(days=days)).isoformat())).fetchall()
+    return {"done": done_tasks(c, since=since, once=True), "done_projects": closed_projects(c, "done", since=since),
+            "overdue": overdue(c, today), "flagged": [p for p in projects(c) if p["warning"]],
+            "waiting": tasks_with_step(c, "waiting"), "someday": someday_to_review(c, today), "ahead": ahead,
+            "inbox": counts(c, today)["inbox"]}
 
 
 def reviewed_at(c, id, table="project"):
