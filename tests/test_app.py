@@ -3991,6 +3991,7 @@ def test_review_summary(client, conn, fake_ai, tmp_path):
     sent = fake_ai.calls[0]
     asked = sent["messages"][0]["content"]
     assert "task 2: buy tiles (Kitchen), due 2026-10-01" in asked and "project 2: Stalled: No next action, no desired outcome" in asked
+    assert "parcel from Ann (H0), follow up 2026-10-27\n" in asked and "since" not in asked  # no age: nothing records when it began waiting
     assert "Done proj" in asked and "descale kettle" in asked and "Inbox: 3" in asked and "Thursday 2026-10-22" in asked
     assert "from email" not in asked and "Plumber" not in asked  # no notes, no reference
     assert sent["system"][0]["cache_control"] == {"type": "ephemeral"} and fake_ai.options == {"timeout": 30}

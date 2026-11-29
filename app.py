@@ -984,7 +984,7 @@ week, what is slipping, and what the next two weeks hold. Say only what the fact
 their titles; no praise, no advice about how to do a review, no lists, no markdown.
 
 decisions: up to seven tasks or projects that most need a decision from them now, the most pressing first: \
-something long overdue, a project with no next action or no outcome, something waited on for too long, an idea \
+something long overdue, a project with no next action or no outcome, something waited on past its follow-up date, an idea \
 whose time may have come. Give each one's kind and id exactly as listed, and in why, twelve words at most, what \
 there is to decide. Leave the list empty when nothing stands out."""
 SUMMARY_MOST = 40  # the rows of each kind the digest lists; the rest are counted
@@ -1029,7 +1029,7 @@ def make_summary():
         ("Finished this week", [task(t) for t in d["done"]] + [f"project {p['id']}: {p['title']} (the whole project)" for p in d["done_projects"]]),
         ("Overdue", [task(t, due(t)) for t in d["overdue"]]),
         ("Projects with a warning", [f"project {p['id']}: {p['title']}: {p['warning']}" for p in d["flagged"]]),
-        ("Waiting for", [task(t, f"since {local_date(t['created_at'])}", t["due_date"] and f"follow up {t['due_date']}") for t in d["waiting"]]),
+        ("Waiting for", [task(t, t["due_date"] and f"follow up {t['due_date']}") for t in d["waiting"]]),
         ("Dated in the next two weeks", [task(t, due(t), t["recur"] and f"repeats {t['recur']}") for t in d["ahead"]]),
         ("Someday ideas", [task(t) for t in d["someday"]]))
     known = {"task": {t["id"] for k in ("overdue", "waiting", "ahead", "someday") for t in d[k][:SUMMARY_MOST]},

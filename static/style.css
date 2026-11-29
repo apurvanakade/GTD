@@ -603,7 +603,6 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 .pad-foot .autosave { margin: 0 0 0 4px; min-height: 0; }
 .review h2 + .hint { max-width: 65ch; margin-bottom: 12px; }
 .review > li > h2 { margin-top: 14px; }
-/* Review: the steps by name down the left, the shown step's card on the right. */
 /* The weekly review's summary (_review_summary.html), above the steps: a few sentences, then what needs a decision. */
 .review-summary { margin: 12px 0 24px; max-width: 46rem; }
 .review-summary p { margin: 0 0 8px; }
@@ -613,6 +612,7 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 .review-summary .plain > li > a { color: var(--fg); }
 .review-summary .plain > li > a:hover { color: var(--accent); }
 .review-summary .regenerate:disabled { opacity: .4; cursor: progress; }
+/* Review: the steps by name down the left, the shown step's card on the right. */
 .review-page { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 32px; align-items: start; }
 .review-steps { position: sticky; top: 12px; margin-top: 12px; font-size: var(--fs-s); transition: top .2s; }
 :root { --nav-h: 0px; }  /* the nav's height, which app.js keeps set */
