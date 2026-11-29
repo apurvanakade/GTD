@@ -3914,3 +3914,48 @@ def test_understand_gives_up_quietly(client, conn, fake_ai):
     for line in ("", "pay rent ^nov 1", "x" * 501):  # blank, marked by hand, or no one-liner: not asked
         assert understand(client, line) == {}
     assert len(fake_ai.calls) == n
+
+
+# --- inbox suggestions (ai.py) ---------------------------------------------
+
+def test_inbox_suggestions(client, conn, fake_ai):
+    assert client.post("/inbox/suggest").get_json() == {"suggestions": []} and not fake_ai.calls  # an empty inbox: not asked
+    assert 'class="suggest-filing"' not in client.get("/inbox").get_data(as_text=True)
+    seed(conn)
+    twin, grout = db.add_task(conn, "Lay tiles"), db.add_task(conn, "grout colour")
+    assert 'class="suggest-filing"' in client.get("/inbox").get_data(as_text=True)
+    item = {"list": "", "project": "", "contexts": [], "duplicate": 0, "reason": ""}
+    fake_ai.answer = {"items": [
+        item | {"id": twin, "duplicate": 3, "reason": "the Kitchen step"},
+        item | {"id": grout, "list": "project", "project": "kitchen", "contexts": ["@Morning", "nowhere"], "reason": " part of  the kitchen "},
+        item | {"id": 1, "list": "waiting", "duplicate": 5},  # vacuum wasn't offered as its duplicate
+        item | {"id": 9, "list": "project", "project": "Garden"},  # no such project: nothing to suggest
+        item | {"id": 2, "list": "next"}, item | {"id": 999, "list": "next"},  # not inbox items
+        item | {"id": 9, "list": "reference", "contexts": ["morning"]}, "junk", item | {"id": 9, "list": "later"}]}
+    assert client.post("/inbox/suggest").get_json() == {"suggestions": [
+        {"id": twin, "to": "", "place": "", "contexts": [], "reason": "the Kitchen step", "duplicate": {"id": 3, "title": "lay tiles"}},
+        {"id": grout, "to": "1", "place": "Kitchen", "contexts": ["morning"], "reason": "part of the kitchen", "duplicate": None},
+        {"id": 1, "to": "waiting", "place": "Waiting", "contexts": [], "reason": "", "duplicate": None},
+        {"id": 9, "to": "reference", "place": "Reference", "contexts": [], "reason": "", "duplicate": None}]}
+    sent = fake_ai.calls[0]
+    lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
+    assert "Kitchen: Kitchen retiled" in lists and "morning" in lists and "Done proj" not in lists
+    assert f"id {twin}: Lay tiles" in asked and 'id 3 "lay tiles" (Kitchen)' in asked and "grout colour" in asked
+    assert "vacuum" not in lists + asked and "from email" not in asked  # only the inbox's titles and their look-alikes
+    assert fake_ai.options == {"timeout": 30}
+    # One click accepts: the drop panel's move, with the contexts.
+    assert client.post("/tasks/move", data={"id": grout, "project_id": "1", "contexts": "morning nowhere"}).status_code == 204
+    t = db.get_task(conn, grout)
+    assert (t["project_id"], t["step"], t["contexts"]) == (1, "later", "morning")
+    assert "nowhere" not in [x["name"] for x in db.contexts(conn)]
+    # No answer, or one that isn't a list of items: nothing suggested.
+    for fake_ai.answer in ({"items": "none"}, {}):
+        assert client.post("/inbox/suggest").get_json() == {"suggestions": []}
+    fake_ai.error = TimeoutError("slow")
+    assert client.post("/inbox/suggest").get_json() == {"suggestions": []}
+
+
+def test_no_suggest_button_without_a_key(client, conn):
+    seed(conn)
+    assert 'class="suggest-filing"' not in client.get("/inbox").get_data(as_text=True)
+    assert client.post("/inbox/suggest").get_json() == {"suggestions": []}

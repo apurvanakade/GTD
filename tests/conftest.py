@@ -34,11 +34,15 @@ def offline(monkeypatch):
 class FakeAI:
     """Stands in for anthropic.Anthropic: `messages.create()` records its arguments in `calls` and answers with
     `answer` as the JSON text of a response (after a thinking block, as the real one's), raises `error` if set, or
-    stops with `stop_reason`."""
+    stops with `stop_reason`; `options` holds a call's own settings (with_options())."""
 
     def __init__(self):
-        self.answer, self.calls, self.error, self.stop_reason = {}, [], None, "end_turn"
+        self.answer, self.calls, self.error, self.stop_reason, self.options = {}, [], None, "end_turn", {}
         self.messages = self
+
+    def with_options(self, **options):
+        self.options = options
+        return self
 
     def create(self, **kwargs):
         self.calls.append(kwargs)

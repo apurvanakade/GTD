@@ -205,6 +205,32 @@ def test_smart_add_fills_the_form_and_waits_for_a_second_enter(page, live, conn,
     page.wait_for_selector(".flashes >> text=Added to Waiting: ring Sam")
 
 
+def test_inbox_suggestions_are_taken_with_a_click(page, live, conn, fake_ai):
+    twin, grout = db.add_task(conn, "Lay tiles"), db.add_task(conn, "grout colour")
+    item = {"list": "", "project": "", "contexts": [], "duplicate": 0, "reason": ""}
+    page.goto(live + "/inbox")
+    page.click("button.suggest-filing")  # nothing to suggest: a word, no chips
+    page.wait_for_selector(".flashes >> text=No suggestions.")
+    fake_ai.answer = {"items": [item | {"id": twin, "duplicate": 3, "reason": "the Kitchen step"},
+                                item | {"id": grout, "list": "project", "project": "Kitchen", "contexts": ["morning"], "reason": "tiling"}]}
+    page.click("button.suggest-filing")
+    chip = page.locator(f"li.task[data-id='{grout}'] button.suggestion")
+    chip.wait_for()
+    assert (chip.inner_text(), chip.get_attribute("title")) == ("→ Kitchen @morning", "tiling")
+    assert db.get_task(conn, grout)["inbox"]  # nothing moves on its own
+    page.click("button.suggest-filing")  # asked again: the chips are replaced, not doubled
+    page.wait_for_function(f"document.querySelectorAll('li.task[data-id=\"{grout}\"] .suggestion').length === 1")
+    chip.click()
+    page.wait_for_selector(f"li.task[data-id='{grout}']", state="detached")
+    t = db.get_task(conn, grout)
+    assert (t["project_id"], t["step"], t["contexts"]) == (1, "later", "morning")
+    same = page.locator(f"li.task[data-id='{twin}'] a.suggestion")
+    assert same.inner_text() == "= lay tiles"
+    same.click()  # the task it looks like, in its overlay
+    page.wait_for_selector("dialog.overlay iframe[src*='/tasks/3']")
+    assert db.get_task(conn, twin)["inbox"]
+
+
 def test_plus_inbox_dialog_captures(page, live, conn):
     page.goto(live + "/projects")
     page.click(".add-inbox")
