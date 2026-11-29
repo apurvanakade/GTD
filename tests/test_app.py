@@ -3838,3 +3838,69 @@ def test_send_to_inbox_keeps_only_title_category_and_notes(client, conn):
     db.complete_task(conn, t, TODAY)
     client.post(f"/tasks/{t}/to-inbox")
     assert db.get_task(conn, t)["state"] == "done"  # a closed task stays closed
+
+
+# --- smart add (ai.py) -----------------------------------------------------
+
+READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
+
+
+def understand(client, line):
+    return client.post("/capture/understand", data={"title": line}).get_json()
+
+
+def test_without_a_key_nothing_is_understood_and_nothing_asks(client, conn):
+    assert understand(client, "pay rent on the first of every month") == {}
+    assert "data-ai" not in client.get("/inbox").get_data(as_text=True)
+
+
+def test_understand_reads_a_line_into_the_forms_fields(client, conn, fake_ai):
+    seed(conn)
+    assert "<body data-ai" in client.get("/inbox").get_data(as_text=True)
+    fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "recur": "Monthly", "remind": "2026-10-31 09:00",
+                             "project": "kitchen", "contexts": ["@Errands", "morning"], "category": "home", "list": "waiting"}
+    assert understand(client, "pay rent on the 1st every month, remind me the day before") == {
+        "title": "pay rent", "due_date": "2026-11-01", "remind_at": "2026-10-31 09:00", "project_id": "1",
+        "step": "waiting", "contexts": ["errands", "morning"], "category": "Home"}  # waiting: no repeat (its box is off)
+    sent = fake_ai.calls[0]
+    assert sent["model"] == "claude-haiku-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
+    assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
+    lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
+    assert "Kitchen" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
+    assert "Thursday 2026-10-22" in asked and "pay rent on the 1st" in asked and "2026-10-22" not in sent["system"][0]["text"]
+    assert "inbox item" not in lists + asked  # no task is sent
+    # No project: a list is an H0 step; a repeat is kept, tidied.
+    fake_ai.answer = READ | {"title": "water plants", "recur": "Every  3 days", "list": "next"}
+    assert understand(client, "water plants every 3 days, next") == {
+        "title": "water plants", "recur": "every 3 days", "project_id": "h0", "step": "next"}
+    fake_ai.answer = READ | {"title": "book flights", "project": "Kitchen", "list": "someday"}  # a project has no someday
+    assert understand(client, "book flights for the kitchen someday") == {"title": "book flights", "project_id": "1"}
+
+
+@pytest.mark.parametrize("answer", [
+    {"title": "call mum"},  # nothing read out of it
+    {"title": ""}, {"title": 5},
+    {"title": "pay rent", "due": "the 32nd"}, {"title": "pay rent", "recur": "every other tuesday"},  # unreadable
+    {"title": "pay rent", "remind": "2026-10-22 09:00"},  # already past
+    {"title": "pay rent", "project": "Garden"}, {"title": "pay rent", "project": "Done proj"},  # no such open project
+    {"title": "pay rent", "contexts": ["nowhere"]}, {"title": "pay rent", "category": "Money"},
+    {"title": "pay rent", "list": "later"}, {"title": "pay rent", "contexts": "errands"},
+])
+def test_an_answer_that_cant_be_used_leaves_the_line_as_typed(client, conn, fake_ai, answer):
+    """Nothing typed is lost: the words of a field that can't be set would be gone from the title."""
+    seed(conn)
+    fake_ai.answer = READ | answer
+    assert understand(client, "call mum") == {}
+
+
+def test_understand_gives_up_quietly(client, conn, fake_ai):
+    fake_ai.error = TimeoutError("slow")
+    assert understand(client, "pay rent tomorrow") == {}
+    fake_ai.error, fake_ai.stop_reason = None, "refusal"
+    assert understand(client, "pay rent tomorrow") == {}
+    fake_ai.stop_reason, fake_ai.answer = "end_turn", ["not", "an", "object"]
+    assert understand(client, "pay rent tomorrow") == {}
+    n = len(fake_ai.calls)
+    for line in ("", "pay rent ^nov 1", "x" * 501):  # blank, marked by hand, or no one-liner: not asked
+        assert understand(client, line) == {}
+    assert len(fake_ai.calls) == n

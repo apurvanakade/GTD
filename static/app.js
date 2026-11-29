@@ -271,6 +271,46 @@ document.addEventListener('mousedown', e => {
   e.preventDefault();
   cat.focus();
 });
+// Smart add (body[data-ai]: the server has an API key). A task add form's first Enter asks /capture/understand how
+// its title reads in plain words ("pay rent on the 1st every month") and puts the answer in the form's own boxes, as
+// title marks would be: the form stays, showing how it was read, and the next Enter adds it. A title with nothing
+// to read out, or no answer, is added at once, as typed. Asked once per title: emptying it (or the form) asks again.
+if ('ai' in document.body.dataset) {
+  document.addEventListener('submit', async e => {
+    const f = e.target, title = f.elements?.title;
+    if (!f.matches?.('form[action$="/capture"]') || e.submitter?.formMethod === 'dialog' || 'understood' in f.dataset
+        || !title?.value.trim()) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();  // before any other submit handler: they run on the Enter that adds
+    if (title.readOnly) return;  // asked already, not answered yet
+    title.readOnly = true;
+    f.classList.add('understanding');
+    let read = {};
+    try {
+      const r = await fetch('/capture/understand', {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams({title: title.value})});
+      if (r.ok) read = await r.json();
+    } catch {}  // offline: added as typed
+    title.readOnly = false;
+    f.classList.remove('understanding');
+    f.dataset.understood = '';
+    if (!read.title) return e.submitter ? f.requestSubmit(e.submitter) : f.requestSubmit();
+    const set = (name, value, event) => {
+      const el = f.elements[name];
+      if (value == null || !el || el.disabled || (el.options && ![...el.options].some(o => o.value === value && !o.disabled))) return;
+      el.value = value;
+      if (event) el.dispatchEvent(new Event(event, {bubbles: true}));
+    };
+    title.value = read.title;
+    if (!f.elements.category?.value) set('category', read.category);
+    set('project_id', read.project_id, 'change');  // fitStep() follows: its steps, Repeats on or off
+    set('step', read.step, 'change');
+    for (const name of ['due_date', 'recur', 'remind_at']) set(name, read[name], 'input');  // their previews follow
+    for (const box of f.querySelectorAll('input[name=context]')) if (read.contexts?.includes(box.value)) box.checked = true;
+    title.focus();
+  }, true);
+  document.addEventListener('reset', e => { delete e.target.dataset.understood; });
+  document.addEventListener('input', e => { if (e.target.name === 'title' && !e.target.value) delete e.target.form?.dataset.understood; });
+}
 document.querySelector('.capture-dialog form')?.addEventListener('submit', async e => {
   if (e.submitter?.formMethod === 'dialog') return;  // Cancel
   e.preventDefault();

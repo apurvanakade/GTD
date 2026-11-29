@@ -353,6 +353,8 @@ input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) > .primary { visibility: visible; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .add-more { display: flex; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .task-fields { display: block; }
+/* Smart add (static/app.js): the title while it is being read, a moment. */
+form.understanding input[name="title"] { opacity: .5; cursor: progress; }
 
 /* Picking "＋ New…" reveals the name box next to the select. */
 input[name="new_project"] { display: none; }
