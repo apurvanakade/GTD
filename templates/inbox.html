@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% from "_task.html" import task_list, pin_button, move_panel with context %}
 {% block title %}Inbox{% endblock %}
-{% block actions %}{% if tasks %}{{ pin_button() }}{% endif %}{% endblock %}
+{#- Suggest (with an API key): where each inbox item might go, shown beside it to accept with a click (static/app.js). #}
+{% block actions %}{% if tasks %}{% if ai and tasks|selectattr('inbox')|first %}<button type="button" class="suggest-filing" title="Suggest where each item goes">Suggest</button>{% endif %}{{ pin_button() }}{% endif %}{% endblock %}
 {% block body %}
 {# One task list: someday tasks whose tickler date has come on top, then the inbox items. #}
 {% if tasks %}

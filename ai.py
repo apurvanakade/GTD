@@ -29,14 +29,17 @@ def enabled():
     return client() is not None
 
 
-def ask_json(system, user, schema, context=None, model=None, max_tokens=2000):
+def ask_json(system, user, schema, context=None, model=None, max_tokens=2000, timeout=None):
     """One question, answered as a dict matching `schema` (a JSON schema: an object, every property required,
     additionalProperties false), or None: no key, a failed or refused call, or an answer that isn't that JSON.
     `system` is the fixed instructions and `context` the lists that change rarely (project names…): both are cached,
-    so what changes with every call (the date, the text) goes in `user`."""
+    so what changes with every call (the date, the text) goes in `user`. `timeout`: seconds per try for a longer answer
+    than TIMEOUT allows."""
     c = client()
     if c is None:
         return None
+    if timeout:
+        c = c.with_options(timeout=timeout)
     blocks = [{"type": "text", "text": text, "cache_control": {"type": "ephemeral"}} for text in (system, context) if text]
     try:
         r = c.messages.create(

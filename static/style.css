@@ -451,6 +451,8 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 .task .name .title { margin-right: 6px; }
 .task .proj { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
 .task .ctx { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
+/* The Inbox's suggestions (static/app.js): where the item might go, one click to take it; an open task like it. */
+.task .suggestion { color: var(--accent); font-size: var(--fs-s); white-space: nowrap; padding: 0 4px; }
 .task .date { min-width: 6.4em; text-align: right; }
 .task .step { min-width: 4.2em; }
 .task .recur, .task .remind { width: 1em; text-align: center; }
@@ -505,7 +507,7 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 }
 .done button:hover { border-color: var(--accent); background: var(--accent); }
 .task .peek { width: 1.2em; padding: 0; line-height: 20px; color: var(--muted); }
-.peek-all, .tickled-toggle, .pin-panel { font-size: var(--fs-s); }
+.peek-all, .tickled-toggle, .pin-panel, .suggest-filing { font-size: var(--fs-s); }
 .task .steps { display: none; flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 calc(1.2em + 10px); }
 .task.open .steps { display: block; margin-top: 2px; }
 /* The fold-out slides open and shut (height to auto, then display), fading as it goes; clipped with room for a step's tint (its -6px margin) and focus ring. */

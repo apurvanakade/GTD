@@ -71,6 +71,40 @@ async function fileTasks(url, rows, data) {
   refreshNav();
   if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}  // saved: only a message is lost
 }
+// The Inbox's Suggest button (inbox.html, with an API key only): asks /inbox/suggest where each inbox item might go
+// and shows the answer beside its title: "→ Kitchen @errands" (why, as its tooltip), which one click accepts, filing
+// the row as a drop there does, with those contexts; "= lay tiles" for an open task that looks like the same one,
+// which opens it. Nothing moves until a click; a reload drops what wasn't taken.
+document.querySelector('button.suggest-filing')?.addEventListener('click', async e => {
+  const button = e.currentTarget;
+  button.disabled = true;
+  let found = [];
+  try {
+    const r = await fetch('/inbox/suggest', {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+    if (r.ok) found = (await r.json()).suggestions;
+  } catch {}  // offline: none
+  button.disabled = false;
+  document.querySelectorAll('main li.task .suggestion').forEach(s => s.remove());
+  let shown = 0;
+  for (const s of found) {
+    const name = document.querySelector(`main li.task[data-id="${s.id}"] .name`);
+    if (!name) continue;  // filed or done since
+    shown++;
+    if (s.to) {
+      const chip = Object.assign(document.createElement('button'), {type: 'button', className: 'suggestion', title: s.reason,
+        textContent: `→ ${s.place}` + s.contexts.map(c => ` @${c}`).join('')});
+      Object.assign(chip.dataset, {to: s.to, contexts: s.contexts.join(' ')});
+      name.append(' ', chip);
+    }
+    if (s.duplicate) name.append(' ', Object.assign(document.createElement('a'), {className: 'suggestion', title: s.reason,
+      href: `/tasks/${s.duplicate.id}`, textContent: `= ${s.duplicate.title}`}));
+  }
+  if (!shown) toast(['No suggestions.']);
+});
+document.addEventListener('click', e => {
+  const chip = e.target.closest?.('button.suggestion');
+  if (chip) fileTasks('/tasks/move', [chip.closest('li.task')], {project_id: chip.dataset.to, contexts: chip.dataset.contexts});
+});
 // A task row's → (file_to_button() in _task.html) opens the File to menu under it: the drop panel's places
 // (file_menu(), fetched once per page from /tasks/file-to, again after refreshProjects()), its own place marked and
 // not offered. Typing filters them; ↑ ↓ and Enter pick, as a click does; "＋ New project…" asks for the name first.
