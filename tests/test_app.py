@@ -3959,3 +3959,66 @@ def test_no_suggest_button_without_a_key(client, conn):
     seed(conn)
     assert 'class="suggest-filing"' not in client.get("/inbox").get_data(as_text=True)
     assert client.post("/inbox/suggest").get_json() == {"suggestions": []}
+
+
+# --- weekly-review summary (ai.py) -----------------------------------------
+
+def test_review_digest_is_the_weeks_facts(client, conn):
+    seed(conn)
+    since = datetime.combine(TODAY - timedelta(days=6), datetime.min.time()).astimezone()
+    d = db.review_digest(conn, TODAY, since)
+    titles = {k: [r["title"] for r in rows] for k, rows in d.items() if k != "inbox"}
+    assert titles["done"] == ["descale kettle", "old tiles"] and titles["done_projects"] == ["Done proj"]
+    assert titles["overdue"] == ["buy tiles"] and titles["flagged"] == ["Stalled"]
+    assert set(titles["waiting"]) == {"quote from Bob", "parked step", "parcel from Ann"}
+    assert titles["ahead"] == ["quote from Bob", "vacuum", "call mum", "parcel from Ann", "bins"]  # today to two weeks on
+    assert set(titles["someday"]) == {"learn Italian", "juggle", "sail"}  # not the one tickled to later
+    assert d["inbox"] == 3  # with the tickled one
+
+
+def test_review_summary(client, conn, fake_ai, tmp_path):
+    seed(conn)
+    assert 'class="review-summary" data-load hidden' in client.get("/review").get_data(as_text=True)  # none yet: asked for by JS
+    fake_ai.answer = {"summary": " A quiet  week. ", "decisions": [
+        {"kind": "task", "id": 2, "why": "three weeks overdue"}, {"kind": "project", "id": 2, "why": "no next action"},
+        {"kind": "task", "id": 999, "why": "no such task"}, {"kind": "project", "id": 4, "why": "not in the digest"},
+        {"kind": "task", "id": 2, "why": "said twice"}, {"kind": "goal", "id": 1, "why": ""}, "junk"]}
+    r = client.post("/review/summary")
+    html = r.get_data(as_text=True)
+    assert r.status_code == 200 and "A quiet week." in html and "Written Thu Oct 22" in html
+    assert re.findall(r'<a href="(/\w+/\d+)">([^<]+)</a> <span class="hint">([^<]+)<', html) == [
+        ("/tasks/2", "buy tiles", "three weeks overdue"), ("/projects/2", "Stalled", "no next action")]
+    sent = fake_ai.calls[0]
+    asked = sent["messages"][0]["content"]
+    assert "task 2: buy tiles (Kitchen), due 2026-10-01" in asked and "project 2: Stalled: No next action, no desired outcome" in asked
+    assert "parcel from Ann (H0), follow up 2026-10-27\n" in asked and "since" not in asked  # no age: nothing records when it began waiting
+    assert "Done proj" in asked and "descale kettle" in asked and "Inbox: 3" in asked and "Thursday 2026-10-22" in asked
+    assert "from email" not in asked and "Plumber" not in asked  # no notes, no reference
+    assert sent["system"][0]["cache_control"] == {"type": "ephemeral"} and fake_ai.options == {"timeout": 30}
+    # Kept for the week, in a file beside the database: the page shows it, and it isn't asked again.
+    assert (tmp_path / "review-summary.json").exists()
+    page = client.get("/review").get_data(as_text=True)
+    assert "A quiet week." in page and "data-load" not in page and client.post("/review/summary").status_code == 200
+    assert len(fake_ai.calls) == 1
+    db.complete_task(conn, 2, TODAY)  # decided since: no longer listed
+    assert "three weeks overdue" not in client.get("/review").get_data(as_text=True)
+    fake_ai.answer = {"summary": "Second take.", "decisions": []}
+    assert "Second take." in client.post("/review/summary", data={"fresh": "1"}).get_data(as_text=True)  # ↻
+    assert len(fake_ai.calls) == 2
+    fake_ai.error = TimeoutError("slow")  # a failed ↻ keeps the one there is
+    assert client.post("/review/summary", data={"fresh": "1"}).status_code == 204
+    assert "Second take." in client.get("/review").get_data(as_text=True)
+    app.config["TODAY"] = TODAY + timedelta(days=4)  # Monday: a new week, and no answer
+    assert client.post("/review/summary").status_code == 204
+    page = client.get("/review").get_data(as_text=True)
+    assert "Second take." not in page and 'class="review-summary" data-load hidden' in page
+    n = len(fake_ai.calls)
+    assert client.post("/review/summary").status_code == 204 and len(fake_ai.calls) == n  # not asked again straight away
+    fake_ai.error, fake_ai.answer = None, {"summary": "", "decisions": []}  # an empty one is none
+    assert client.post("/review/summary", data={"fresh": "1"}).status_code == 204
+
+
+def test_review_is_unchanged_without_a_key(client, conn):
+    seed(conn)
+    assert "review-summary" not in client.get("/review").get_data(as_text=True)
+    assert client.post("/review/summary").status_code == 204

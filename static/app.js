@@ -270,6 +270,25 @@ document.addEventListener('submit', async e => {
   if (!n) link.append(n = Object.assign(document.createElement('span'), {className: 'n'}));
   n.textContent = left;
 });
+// The weekly review's summary (_review_summary.html, with an API key only): none yet this week (data-load), it is
+// asked for once the page is in and put in place; its ↻ has it written again. No answer leaves the page as it is.
+(() => {
+  const ask = async fresh => {
+    try {
+      const r = await fetch('/review/summary', {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(fresh ? {fresh: 1} : {})});
+      if (r.status !== 200) return false;
+      document.querySelector('.review-summary').outerHTML = await r.text();
+      return true;
+    } catch { return false; }  // offline
+  };
+  if (document.querySelector('.review-summary[data-load]')) ask(false);
+  document.addEventListener('click', async e => {
+    const again = e.target.closest?.('.review-summary .regenerate');
+    if (!again) return;
+    again.disabled = true;
+    if (!await ask(true)) { again.disabled = false; toast(['No summary.']); }
+  });
+})();
 // Done's and Someday's bands: remember which you opened or folded, per page. Only a click is saved: a band that starts open fires
 // 'toggle' too, which would freeze today's default.
 const foldKey = d => `fold:${location.pathname}:${d.dataset.band}`;

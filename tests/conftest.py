@@ -27,8 +27,10 @@ def client(tmp_path):
 
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
-    """No test calls the real API, whatever the shell's environment holds."""
+    """No test calls the real API, whatever the shell's environment holds, and each starts with no failed call
+    remembered."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.setattr(sys.modules["app"], "_summary_failed", None)  # a test's failed summary doesn't hold up the next
 
 
 class FakeAI:
