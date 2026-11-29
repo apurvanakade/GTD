@@ -3931,7 +3931,7 @@ def test_inbox_suggestions(client, conn, fake_ai):
         item | {"id": 1, "list": "waiting", "duplicate": 5},  # vacuum wasn't offered as its duplicate
         item | {"id": 9, "list": "project", "project": "Garden"},  # no such project: nothing to suggest
         item | {"id": 2, "list": "next"}, item | {"id": 999, "list": "next"},  # not inbox items
-        item | {"id": 9, "list": "reference"}, "junk", item | {"id": 9, "list": "later"}]}
+        item | {"id": 9, "list": "reference", "contexts": ["morning"]}, "junk", item | {"id": 9, "list": "later"}]}
     assert client.post("/inbox/suggest").get_json() == {"suggestions": [
         {"id": twin, "to": "", "place": "", "contexts": [], "reason": "the Kitchen step", "duplicate": {"id": 3, "title": "lay tiles"}},
         {"id": grout, "to": "1", "place": "Kitchen", "contexts": ["morning"], "reason": "part of the kitchen", "duplicate": None},

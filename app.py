@@ -614,7 +614,7 @@ def suggest_filing():
         twin = alike[s["id"]].get(s.get("duplicate"))
         if not to and not twin:
             continue
-        names = s.get("contexts") if to and isinstance(s.get("contexts"), list) else []
+        names = s.get("contexts") if to not in ("", "reference") and isinstance(s.get("contexts"), list) else []  # Reference keeps none
         reason = " ".join(s["reason"].split())[:200] if isinstance(s.get("reason"), str) else ""
         found[s["id"]] = {"id": s["id"], "to": to, "place": place, "reason": reason,
                           "contexts": [contexts[k] for n in names if isinstance(n, str)
