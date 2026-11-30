@@ -3843,7 +3843,12 @@ def test_send_to_inbox_keeps_only_title_category_and_notes(client, conn):
 # --- smart add (ai.py) -----------------------------------------------------
 
 READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
-NOTHING = {"changed": False, "suggestion": None, "said": "", "flashes": []}
+NOTHING = {"changed": False, "suggestion": None, "said": [], "flashes": []}
+
+
+def said(answer):
+    """The read's toast as text, and its links: {text: href}."""
+    return "".join(p["text"] for p in answer["said"]), {p["text"]: p["href"] for p in answer["said"] if "href" in p}
 
 
 def added(client, conn, line, **form):
@@ -3880,7 +3885,9 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
         "Home: pay rent", "2026-11-01", "errands morning", 1, None, None)
     assert local(t["remind_at"]) == datetime(2026, 10, 31, 9, 0)
     assert answer["changed"] and answer["suggestion"] == {"to": "1", "place": "Kitchen"}
-    assert answer["said"].startswith("Home: pay rent · due 2026-11-01 · reminder ") and answer["said"].endswith("@errands · @morning")
+    text, links = said(answer)
+    assert text.startswith("Read: Home: pay rent · due Sun Nov 1 · 🔔 ") and text.endswith(" · @errands @morning · → Kitchen?")
+    assert links == {"Home: pay rent": f"/tasks/{id}", "Kitchen?": "/projects/1"}  # each opens its overlay
     sent = fake_ai.calls[0]
     assert sent["model"] == "claude-haiku-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
     assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
@@ -3891,7 +3898,8 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     # A repeat needs a date, as on an add form: today. A list is an H0 step, suggested unless it's there already.
     fake_ai.answer = READ | {"title": "water plants", "recur": "Every  3 days", "list": "next"}
     id, _ = added(client, conn, "water plants every 3 days, next")
-    assert read(client, id)["suggestion"] == {"to": "h0", "place": "Next"}
+    answer = read(client, id)
+    assert answer["suggestion"] == {"to": "h0", "place": "Next"} and said(answer)[1]["Next?"] == "/next"
     t = db.get_task(conn, id)
     assert (t["title"], t["recur"], t["due_date"], t["inbox"]) == ("water plants", "every 3 days", TODAY.isoformat(), 1)
     id, _ = added(client, conn, "water plants every 3 days, next", project_id="h0", step="next")
@@ -3899,7 +3907,9 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     # Only a place read: the title stays as typed, since the suggestion may be turned down.
     fake_ai.answer = READ | {"title": "book flights", "project": "Kitchen", "list": "someday"}
     id, _ = added(client, conn, "book flights for the kitchen someday")
-    assert read(client, id) == NOTHING | {"suggestion": {"to": "1", "place": "Kitchen"}, "said": "book flights for the kitchen someday"}
+    answer = read(client, id)
+    assert answer | {"said": []} == NOTHING | {"suggestion": {"to": "1", "place": "Kitchen"}}
+    assert said(answer)[0] == "Read: book flights for the kitchen someday · → Kitchen?"
     assert db.get_task(conn, id)["title"] == "book flights for the kitchen someday"
     id, _ = added(client, conn, "book flights for the kitchen someday", project_id="1")  # there already: nothing to suggest
     assert read(client, id)["suggestion"] is None

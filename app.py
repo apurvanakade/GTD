@@ -510,7 +510,7 @@ def task_read(id):
     if not t or t["state"] != "open":
         abort(404)
     line = t["title"]
-    nothing = {"changed": False, "suggestion": None, "said": "", "flashes": []}
+    nothing = {"changed": False, "suggestion": None, "said": [], "flashes": []}
     if len(line) > 500 or TITLE_MARK.search(line):
         return nothing
     read = understand(line)  # asked outside any transaction: it can take seconds
@@ -554,16 +554,31 @@ def task_read(id):
                 there = t["project_id"] == int(to)
             if not there:
                 suggestion = {"to": to, "place": place}
-    parts = [t["label"]]
-    if t["due_date"]:
-        parts.append(f"due {t['due_date']}")
-    if t["recur"]:
-        parts.append(f"↻ {t['recur']}")
-    if t["remind_at"]:
-        parts.append(f"reminder {local_minute(t['remind_at'], WHEN)}")
-    parts += [f"@{name}" for name in (t["contexts"] or "").split()]
-    return {"changed": bool(fields or more), "suggestion": suggestion, "said": " · ".join(parts),
+    return {"changed": bool(fields or more), "suggestion": suggestion,
+            "said": read_said(c, t, suggestion) if fields or more or suggestion else [],
             "flashes": get_flashed_messages()}
+
+
+def read_said(c, t, suggestion):
+    """What smart add did, for its toast: parts {text, href?} (static/app.js toast()), the task and the projects it
+    names linked, so a click opens their overlays: Read: Bills: pay rent · due Tue Dec 1 · ↻ monthly · in Home · → Kitchen?"""
+    parts = [{"text": "Read: "}, {"text": t["label"], "href": url_for("task_view", id=t["id"])}]
+    if t["due_date"]:
+        parts.append({"text": f" · due {short_date(date.fromisoformat(t['due_date']))}"})
+    if t["recur"]:
+        parts.append({"text": f" · ↻ {t['recur']}"})
+    if t["remind_at"]:
+        parts.append({"text": f" · 🔔 {local_minute(t['remind_at'], WHEN)}"})
+    if t["contexts"]:
+        parts.append({"text": " · " + " ".join(f"@{n}" for n in t["contexts"].split())})
+    if t["project_id"]:
+        parts += [{"text": " · in "}, {"text": t["project_title"], "href": url_for("project_view", id=t["project_id"])}]
+    if suggestion:
+        to = suggestion["to"]
+        href = url_for("project_view", id=int(to)) if to.isdigit() else url_for(
+            {"h0": "next_view", "waiting": "waiting", "someday": "someday"}[to])
+        parts += [{"text": " · → "}, {"text": f"{suggestion['place']}?", "href": href}]
+    return parts
 
 
 # --- inbox -----------------------------------------------------------------

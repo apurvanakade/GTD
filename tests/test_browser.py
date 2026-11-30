@@ -152,8 +152,20 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     assert db.inbox_tasks(conn)[0]["title"] == "pay rent on the 1st every month"
     title.fill("the next one")  # the line is free meanwhile
     page.evaluate("window.mark = 1")
+    asking = page.locator(".asking:popover-open")  # the ✻ while Claude is asked
+    asking.wait_for()
     answer.set()
     row.locator("button.suggestion", has_text="→ Kitchen").wait_for()  # where it goes is only suggested
+    asking.wait_for(state="detached")
+    # What it did, in a toast that stays while pointed at, its task a link that opens it.
+    toast = page.locator(".flashes", has_text="Read: Home: pay rent · due Sun Nov 1 · ↻ monthly · @errands · → Kitchen?")
+    toast.hover()
+    page.wait_for_timeout(5600)
+    toast.locator("a", has_text="Home: pay rent").click()
+    page.locator("dialog.overlay[open] iframe").wait_for()
+    toast.wait_for(state="detached")
+    page.keyboard.press("Escape")
+    page.locator("dialog.overlay[open]").wait_for(state="detached")
     assert "Home: pay rent" in row.inner_text() and "on the 1st" not in row.inner_text()
     assert not row.evaluate("li => li.classList.contains('reading')")
     t = db.inbox_tasks(conn)[0]
@@ -221,7 +233,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     page.click(".add-inbox")
     page.fill(".capture-dialog input[name=title]", "waiting for Sam to ring by friday")
     page.keyboard.press("Enter")
-    page.wait_for_selector(".flashes >> text=Read: ring Sam · due 2026-10-23")
+    page.locator(".flashes a", has_text="Waiting?").wait_for()  # read: "Read: ring Sam · due Fri Oct 23 · → Waiting?"
     assert db.inbox_tasks(conn)[0]["title"] == "ring Sam"
     page.goto(live + "/inbox")  # its suggestion waits on its row
     page.locator("main li.task", has_text="ring Sam").locator("button.suggestion", has_text="→ Waiting").click()
@@ -239,7 +251,7 @@ def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
     title.press("Enter")
     page.wait_for_selector("td[data-date='2026-10-23'] a.ev >> text=dentist")
     assert not page.locator("table.cal a.ev", has_text="dentist friday").count()
-    assert not page.locator(".flashes", has_text="Read:").count()
+    page.locator(".flashes", has_text="Read: dentist · due Fri Oct 23").wait_for()
     t = next(t for t in db.open_tasks(conn) if t["title"] == "dentist")
     assert t["due_date"] == "2026-10-23"
     page.click("td[data-date='2026-10-20'] button.day")  # the table's own listeners still work

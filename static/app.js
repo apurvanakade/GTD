@@ -72,6 +72,31 @@ async function fileTasks(url, rows, data) {
   refreshNav();
   if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}  // saved: only a message is lost
 }
+// While Claude is asked (smart add, Suggest, the review's summary), a small ✻ turns at the window's top left
+// (`.asking`, a manual popover, so it shows above any open overlay); it goes once every question is answered. A frame
+// asks the page around it to show it, and lets go when it's left (a frame's promise never settles once it is).
+// asking(promise) returns the promise.
+let questions = 0;
+function askingClaude() {  // shows the ✻; returns the function that lets go of it (once)
+  let mark = document.querySelector('body > .asking'), done = false;
+  if (!mark) {
+    mark = Object.assign(document.createElement('span'), {className: 'asking', textContent: '✻', title: 'Asking Claude…'});
+    mark.setAttribute('role', 'status');
+    mark.setAttribute('aria-label', 'Asking Claude…');
+    mark.popover = 'manual';
+    document.body.append(mark);
+  }
+  if (!questions++) mark.showPopover();
+  return () => { if (!done && (done = true) && !--questions) mark.hidePopover(); };
+}
+function asking(promise) {
+  let around = null;
+  try { if (top !== window) around = top.askingClaude; } catch {}
+  const done = (around || askingClaude)();
+  promise.then(done, done);
+  if (around) addEventListener('pagehide', done, {once: true});
+  return promise;
+}
 // A suggestion on a task row, beside its title: "→ Kitchen @errands" (why, as its tooltip), which one click accepts,
 // filing the row as a drop there does, with those contexts, and × which turns it down. Nothing moves until a click.
 // Two things suggest: the Inbox's Suggest button (below; a reload drops what wasn't taken), and smart add (further
@@ -112,7 +137,7 @@ document.querySelector('button.suggest-filing')?.addEventListener('click', async
   button.disabled = true;
   let found = [];
   try {
-    const r = await fetch('/inbox/suggest', {method: 'POST', headers: {'X-Requested-With': 'fetch'}});
+    const r = await asking(fetch('/inbox/suggest', {method: 'POST', headers: {'X-Requested-With': 'fetch'}}));
     if (r.ok) found = (await r.json()).suggestions;
   } catch {}  // offline: none
   button.disabled = false;
@@ -304,7 +329,7 @@ document.addEventListener('submit', async e => {
 (() => {
   const ask = async fresh => {
     try {
-      const r = await fetch('/review/summary', {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(fresh ? {fresh: 1} : {})});
+      const r = await asking(fetch('/review/summary', {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(fresh ? {fresh: 1} : {})}));
       if (r.status !== 200) return false;
       document.querySelector('.review-summary').outerHTML = await r.text();
       return true;
@@ -360,7 +385,7 @@ async function readTask(id) {
   rows().forEach(li => li.classList.add('reading'));
   let read = null;
   try {
-    const r = await fetch(`/tasks/${id}/read`, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, keepalive: true});
+    const r = await asking(fetch(`/tasks/${id}/read`, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, keepalive: true}));
     if (r.ok) read = await r.json();
   } catch {}  // offline: it stays as typed
   let shown = rows().length > 0;
@@ -382,8 +407,10 @@ async function readTask(id) {
   rows().forEach(li => li.classList.remove('reading'));
   if (read?.suggestion) keepSuggested(id, read.suggestion);
   showSuggested();
-  const say = [...(read?.changed && !shown && !grid ? [`Read: ${read.said}`] : []), ...(read?.flashes || [])];
-  if (say.length) toast(say);
+  // What it did, linked (read_said()): whenever it changed the task, and for a suggestion only where no row shows it.
+  const told = read?.changed || read?.suggestion && !shown && !grid;
+  const say = [...(told ? [read.said] : []), ...(read?.flashes || [])];
+  if (say.length) (top.toast || toast)(say);  // in a frame, on the page around it, so a reload of the frame keeps it
 }
 (document.body.dataset.read || '').split(' ').filter(Boolean).forEach(readTask);
 document.querySelector('.capture-dialog form')?.addEventListener('submit', async e => {
@@ -815,15 +842,23 @@ document.addEventListener('change', e => {
   document.addEventListener('submit', e => { if (e.submitter?.formMethod !== 'dialog') learn(e.target.elements?.category); }, true);  // not on Cancel
   document.addEventListener('change', e => { if (e.target.matches?.('input[name=category]') && e.target.form && 'saveOnChange' in e.target.form.dataset) learn(e.target); });
 })();
-// A message goes as soon as it's pointed at, so it's never in the way.
-document.addEventListener('mouseover', e => e.target.closest('.flashes')?.remove());
-// Messages from a background save, shown like the server's.
+// A message goes as soon as it's pointed at, so it's never in the way; one with links (smart add's) stays while
+// pointed at, so they can be clicked (style.css pauses its fade), and goes once one is.
+document.addEventListener('mouseover', e => { const f = e.target.closest('.flashes'); if (f && !f.querySelector('a')) f.remove(); });
+document.addEventListener('click', e => e.target.closest('.flashes a') && e.target.closest('.flashes').remove());
+// Messages from a background save, shown like the server's. A message is a string, or a list of parts {text, href?}:
+// a part with an href is a link (a record's opens its overlay).
 function toast(messages) {
   document.querySelectorAll('body > .flashes').forEach(f => f.remove());
   if (!messages?.length) return;
   const box = Object.assign(document.createElement('div'), {className: 'flashes'});
   box.setAttribute('role', 'status');
-  for (const m of messages) box.append(Object.assign(document.createElement('p'), {className: 'flash', textContent: m}));
+  for (const m of messages) {
+    const p = Object.assign(document.createElement('p'), {className: 'flash'});
+    if (typeof m === 'string') p.textContent = m;
+    else p.append(...m.map(part => part.href ? Object.assign(document.createElement('a'), {href: part.href, textContent: part.text}) : part.text));
+    box.append(p);
+  }
   // A manual popover joins the top layer above any open dialog (Site info, an overlay), so the message is never under one.
   // It's removed once faded, so it leaves the top layer (and `:popover-open`) with its fade.
   box.popover = 'manual';
