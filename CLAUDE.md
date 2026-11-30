@@ -19,7 +19,7 @@ uv run app.py                                   # bare dev server (GTD_HOST / GT
 uv run pytest                                   # all but the browser tests, in parallel (-n auto in pyproject.toml)
 uv run pytest -m ""                             # everything, browser tests included
 uv run pytest -m browser                        # browser tests only (real Chromium)
-uv run pytest -n0 tests/test_app.py::test_horizons  # one test (-n0 skips the parallel workers)
+uv run pytest -n0 tests/test_horizons.py::test_horizons  # one test (-n0 skips the parallel workers)
 uv run pytest -n0 -k calendar                   # by keyword
 ```
 
@@ -180,12 +180,13 @@ Enforcement:
 
 Layout (Flask test client, temporary DB):
 - `tests/conftest.py`: fixtures.
-  - `client` pins `TODAY = 2026-10-22` and makes Jinja undefined variables raise. Test date-dependent behavior against that date.
-  - `conn` is a second connection to the same file, for asserting through `db.*`.
+  - `client` pins `TODAY = 2026-10-22` and makes Jinja undefined variables raise, restoring both on teardown. Test date-dependent behavior against that date.
+  - `conn` is a second connection to the same file, for asserting through `db.*`; `db_conn` is that connection without `client`, for tests of `db` alone.
   - `seed(c)` builds one of everything the UI can show, with deterministic ids. When you add a page, field, state or step, add it to `seed()` so the crawler reaches it.
   - `someday(c, title, due_date)` makes an H0 someday task with a tickler, past or not.
   - The tests never call the API: `offline` (autouse) unsets `ANTHROPIC_API_KEY`; `fake_ai` replaces `ai.client` with a `FakeAI` (`answer`, `error`, `stop_reason`; `calls` records requests), browser tests included.
   - External calendars: monkeypatch `extcal.fetch` to return ICS, reset `extcal._feeds`, set `app.config["CALENDARS"]`, use the `new_york` fixture.
-- `tests/test_app.py`: targeted tests (GTD rules, routes, recurrence, edge cases).
+  - Helpers shared by the test files: `card()`, `step_card()`, `horizon_card()`, `chips()` pick parts of a page; `local()`, `iso()` convert stored times; `preset()`, `h0_next()`, `FETCH`, `OUT_OF_RANGE`.
+- Targeted tests (GTD rules, routes, edge cases), one file per feature: `test_recur_dates.py` (pure date math and parsing, no app), `test_tasks.py` (inbox, H0, steps, filing, repeats, someday, add forms), `test_projects.py`, `test_calendar.py`, `test_review.py`, `test_horizons.py`, `test_timer_reminders.py`, `test_contexts_categories.py`, `test_ai.py` (smart add, review summary), `test_pages.py` (nav, search, reference, overlays, autosave, site-wide checks), `test_db.py` (connect, schema, transactions).
 - `tests/test_browser.py` (marker `browser`; Playwright + Chromium, one live server per run, a freshly seeded DB per test): drives the JS and fails on any JS error. A `webkit` fixture covers where Safari differs. Setup: `uv run playwright install chromium webkit`.
 - `tests/test_crawl.py`: generic tests. Every link from `/` loads; every form, with each submit button and `<select>` option, submits to a 200 page (fresh seeded DB each, its own page as Referer); saving an edit page unchanged changes nothing; task rows match what the tick-off script expects.
