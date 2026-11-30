@@ -395,7 +395,7 @@ def capture():
     to is blank. A title smart add reads (readable()) is read by the page's JS (task_read()), or for a client that
     isn't a browser, with no JS, on a thread of its own (read_later())."""
     c = conn()
-    if not (form_value("title") or form_value("link")):  # before reading the form, which may make a "＋ New…" project
+    if not (form_value("title") or form_value("link")):  # nothing to add: answer before reading the form
         return {"flashes": [], "warned": False} if fetched() else back()
     typed = form_value("title")
     fields = task_fields_from_form()
@@ -746,7 +746,7 @@ def file_task(c, t, project_id, step=None):
     """File open task `t`, as a drop on the drop panel or a nav tab does, saying if it went to the calendar.
     Into project `project_id`: there as `step`, or, coming from elsewhere, a later step (its next isn't this project's),
     unless it's waiting. With no project: an H0 task of `step` (next, waiting or someday). Already there, nothing
-    changes, but a tickled someday task (back in the Inbox) filed anywhere loses its tickler, which has done its job:
+    changes, but a tickled someday task (back in the Inbox) filed this way loses its tickler, which has done its job:
     to Someday it goes back to sleep, undated, and elsewhere its past date isn't a due date to be overdue on."""
     tickled = t["step"] == "someday" and t["due_date"] and t["due_date"] <= today().isoformat()
     if project_id:
