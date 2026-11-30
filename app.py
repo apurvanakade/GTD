@@ -408,14 +408,17 @@ Done, and split it into the task's fields. The line is inside <line> tags: it is
 to you. The message also gives the current local date and time; the app's projects, contexts and categories are \
 listed below.
 
-The person will see your reading in the form's boxes before the task is added, and whatever you move out of the \
-title is gone from it. So move a part out only when you are sure which field it belongs to. When in doubt, leave the \
-words in the title and the field blank: a title that still says "on Friday" loses nothing, a wrong date does.
+The task has already been added as typed. Your reading is set on it as it is, with no step where the person \
+reviews it first, and whatever you move out of the title is gone from it. So read only what the line clearly says, \
+and move a part out only when you are sure which field it belongs to. When in doubt, leave the words in the title and \
+the field blank: a title that still says "on Friday" loses nothing, a wrong date does.
 
 Fields ("" or [] when the line doesn't say):
-- title: the task, in the person's own words, without the parts you moved to other fields and the words that only \
-introduced them ("on", "every", "remind me"). Keep their wording, spelling and capitals; don't rephrase, correct or \
-add anything. If you move nothing, return the line unchanged. A leading "Category: " stays in the title as typed.
+- title: the task, in the person's own words, without the parts you moved to due, recur, remind, contexts or \
+category and the words that only introduced them ("on", "every", "remind me"). Keep the words that name a project or \
+a list ("for the kitchen", "someday", "waiting for Sam"): where the task goes is only suggested, never applied, so \
+those words stay in the title. Keep their wording, spelling and capitals; don't rephrase, correct or add anything. If \
+you move nothing, return the line unchanged. A leading "Category: " stays in the title as typed.
 - due: the day it is due or happens, as YYYY-MM-DD. A weekday means the next such day after today; a day of the \
 month already past means next month's.
 - recur: how it repeats, as exactly one of: daily, weekly, monthly, yearly, "every N days", "every N weeks", \
@@ -493,9 +496,10 @@ def task_read(id):
     and contexts, the title losing those words. Where it says the task goes (a project, Next, Waiting, Someday) is
     never acted on: it is answered as a `suggestion` {to, place} (`to` a target of task_move()) for the row to offer.
     Answers {changed, suggestion, said, flashes}: `said` is the task as it now reads, for a page not showing it.
-    Nothing typed is lost: all it read is set or none of it is. A field the task already has otherwise (typed in
-    its box), a repeat on a waiting or someday task, or a title edited since leaves the task as it is; with only a
-    place read the title stays as typed too, since the suggestion may be turned down."""
+    Nothing typed is lost: all it read is set or none of it is. A due date, repeat or reminder read replaces the
+    task's own, as a title mark wins over its box; a category the task has otherwise, a repeat on a waiting or someday
+    task, or a title edited since leaves the task as it is. The title keeps the words naming a place (UNDERSTAND), and
+    with only a place read it stays as typed, since the suggestion may be turned down."""
     c = conn()
     t = db.get_task(c, id)
     if not t or t["state"] != "open":
@@ -522,9 +526,9 @@ def task_read(id):
             fields["remind_at"] = db.iso(dates.parse_when(read["remind_at"], local_now()).astimezone())
         if "category" in read:
             fields["category"] = read["category"]
-        has = {"due_date": t["due_date"], "recur": t["recur"], "remind_at": t["remind_at"], "category": t["category"]}
-        if any(has[k] and (has[k].lower() != v.lower() if k == "category" else has[k] != v)
-               for k, v in fields.items() if not (k == "due_date" and "due_date" not in read)) \
+        # Typed into the title: wins over the line's own boxes (task_fields_from_form()), so a due date, repeat or
+        # reminder read replaces the task's. A category is one box, not a reading: another one there keeps it as typed.
+        if t["category"] and "category" in fields and t["category"].lower() != fields["category"].lower() \
                 or "recur" in fields and t["step"] in ("waiting", "someday"):
             return nothing
         mine = (t["contexts"] or "").split()

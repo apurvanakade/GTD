@@ -64,6 +64,7 @@ async function fileTasks(url, rows, data) {
   if (reload) form.set('reload', '1');
   const r = await post(url, form);
   if (!r) return;
+  rows.forEach(li => keepSuggested(li.dataset.id));  // filed: smart add's suggestion is spent
   if (reload) return keepPeeks(), location.reload();  // the Projects tab's fold-outs stay open
   const bands = bandsOf(rows);
   rows.forEach(li => li.remove());
@@ -74,7 +75,8 @@ async function fileTasks(url, rows, data) {
 // A suggestion on a task row, beside its title: "→ Kitchen @errands" (why, as its tooltip), which one click accepts,
 // filing the row as a drop there does, with those contexts, and × which turns it down. Nothing moves until a click.
 // Two things suggest: the Inbox's Suggest button (below; a reload drops what wasn't taken), and smart add (further
-// down), whose suggestions are kept for this tab (sessionStorage) until taken or turned down.
+// down), whose suggestions are kept for this tab (sessionStorage) until taken, turned down, or the row is filed
+// another way (fileTasks(): a drag or the File to menu; a nav tab) or ticked off.
 const SUGGESTED = 'gtd-suggested';  // smart add's: {task id: {to, place}}
 const suggested = () => { try { return JSON.parse(sessionStorage.getItem(SUGGESTED)) || {}; } catch { return {}; } };
 function keepSuggested(id, s) {
@@ -96,10 +98,11 @@ function suggest(name, s) {
     ariaLabel: 'Turn the suggestion down', textContent: '×'}));
   name.append(' ', box);
 }
-// Smart add's suggestions still open, on every row of theirs the page shows (once each).
+// Smart add's suggestions still open, on every open row of theirs the page shows (once each); a closed task's row
+// (Done's, `.check`) offers none.
 function showSuggested() {
   for (const [id, s] of Object.entries(suggested()))
-    document.querySelectorAll(`li.task[data-id="${id}"] .name`).forEach(name => { if (!name.querySelector('.suggested')) suggest(name, s); });
+    document.querySelectorAll(`li.task[data-id="${id}"]:not(:has(> .check)) .name`).forEach(name => { if (!name.querySelector('.suggested')) suggest(name, s); });
 }
 showSuggested();
 // The Inbox's Suggest button (inbox.html, with an API key only): asks /inbox/suggest where each inbox item might go
@@ -348,8 +351,12 @@ document.querySelector('.add-inbox')?.addEventListener('click', capture);
 // with a word on where it went. Where the title says the task goes is only suggested, on its row (suggest()).
 // Asked for the tasks the page names (body[data-read]: added by a form that reloaded it) and by the forms that
 // add in the background (the capture dialog, the popup). keepalive: the answer is set even if the page is left.
+// On the calendar's grid (month and weeks), where a task is an `a.ev` in its day, not a row, the grid's days are
+// redrawn from the fresh page instead (the table itself stays, and with it the listeners calendar.html binds to it),
+// since the task may have moved to another day; the grid is the calendar's own view of it, so no "Read: …" toast.
 async function readTask(id) {
-  const rows = () => document.querySelectorAll(`li.task[data-id="${id}"]`);
+  const grid = document.querySelector('table.cal > tbody[data-filtered]');
+  const rows = () => document.querySelectorAll(`li.task[data-id="${id}"], table.cal a.ev[data-id="${id}"]`);
   rows().forEach(li => li.classList.add('reading'));
   let read = null;
   try {
@@ -357,20 +364,25 @@ async function readTask(id) {
     if (r.ok) read = await r.json();
   } catch {}  // offline: it stays as typed
   let shown = rows().length > 0;
-  if (read?.changed && shown) {
+  if (read?.changed && (shown || grid)) {
     try {
       const fresh = new DOMParser().parseFromString(await (await fetch(location.href)).text(), 'text/html');
-      const now = [...fresh.querySelectorAll(`li.task[data-id="${id}"]`)], bands = bandsOf(rows());
-      rows().forEach((li, i) => now[i] ? li.replaceWith(document.importNode(now[i], true)) : li.remove());
-      recount(bands);
-      shown = now.length > 0;
+      if (grid) {
+        const days = fresh.querySelector('table.cal > tbody[data-filtered]');
+        if (days) grid.innerHTML = days.innerHTML;
+      } else {
+        const now = [...fresh.querySelectorAll(`li.task[data-id="${id}"]`)], bands = bandsOf(rows());
+        rows().forEach((li, i) => now[i] ? li.replaceWith(document.importNode(now[i], true)) : li.remove());
+        recount(bands);
+        shown = now.length > 0;
+      }
     } catch {}  // only the row is stale
     refreshNav();
   }
   rows().forEach(li => li.classList.remove('reading'));
   if (read?.suggestion) keepSuggested(id, read.suggestion);
   showSuggested();
-  const say = [...(read?.changed && !shown ? [`Read: ${read.said}`] : []), ...(read?.flashes || [])];
+  const say = [...(read?.changed && !shown && !grid ? [`Read: ${read.said}`] : []), ...(read?.flashes || [])];
   if (say.length) toast(say);
 }
 (document.body.dataset.read || '').split(' ').filter(Boolean).forEach(readTask);
@@ -1063,6 +1075,7 @@ function draggedTasks(li) {
     if (!inPlace) form.set('reload', '1');
     const r = await post(`/tasks/to/${tab}`, form);
     if (!r) return;
+    rows.forEach(li => keepSuggested(li.dataset.id));  // filed (or done): smart add's suggestion is spent
     if (!inPlace) return keepPeeks(), location.reload();
     const bands = bandsOf(rows);
     rows.forEach(li => li.remove());
@@ -1128,6 +1141,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   if (!await post(f.action)) return;
   const li = f.closest('li');
+  keepSuggested(li.dataset.id);  // done: smart add's suggestion is spent
+  li.querySelectorAll('.suggested').forEach(s => s.remove());
   li.classList.add('gone');
   li.draggable = false;
   f.replaceWith(Object.assign(document.createElement('span'), {className: 'check', title: 'Done', textContent: '✓'}));

@@ -3861,12 +3861,11 @@ def test_without_a_key_nothing_is_read_and_nothing_asks(client, conn):
     assert asked is None and read(client, id) == NOTHING
     client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
     html = client.get("/inbox").get_data(as_text=True)
-    assert "data-ai" not in html and "data-read" not in html
+    assert "data-read" not in html
 
 
 def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     seed(conn)
-    assert "<body data-ai" in client.get("/inbox").get_data(as_text=True)
     fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "remind": "2026-10-31 09:00",
                              "project": "kitchen", "contexts": ["@Errands", "morning"], "category": "home", "list": "waiting"}
     line = "pay rent on the 1st, remind me the day before, waiting"
@@ -3904,6 +3903,13 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert db.get_task(conn, id)["title"] == "book flights for the kitchen someday"
     id, _ = added(client, conn, "book flights for the kitchen someday", project_id="1")  # there already: nothing to suggest
     assert read(client, id)["suggestion"] is None
+    # A place and a date: the date's words leave the title, the place's stay (the answer keeps them, UNDERSTAND).
+    fake_ai.answer = READ | {"title": "buy tiles for the kitchen", "due": "2026-10-23", "project": "Kitchen"}
+    id, _ = added(client, conn, "buy tiles for the kitchen friday")
+    assert read(client, id)["suggestion"] == {"to": "1", "place": "Kitchen"}
+    t = db.get_task(conn, id)
+    assert (t["title"], t["due_date"], t["inbox"]) == ("buy tiles for the kitchen", "2026-10-23", 1)
+    assert "Keep the words that name a project or a list" in fake_ai.calls[-1]["system"][0]["text"]
     # A leading "Category: " is the form's to read (CATEGORY_LEAD); the rest is read, the category kept.
     fake_ai.answer = READ | {"title": "grade hw", "due": "2026-10-23", "category": "discrete math"}
     id, _ = added(client, conn, "Discrete Math: grade hw friday")
@@ -3945,8 +3951,7 @@ def test_an_answer_that_cant_be_used_leaves_the_task_as_typed(client, conn, fake
 
 
 @pytest.mark.parametrize("form, answer", [
-    ({"due_date": "2026-10-30"}, {"due": "2026-10-23"}),  # typed in its box otherwise
-    ({"category": "Home"}, {"category": "Discrete Math"}),
+    ({"category": "Home"}, {"category": "Discrete Math"}),  # typed in its box otherwise
     ({"project_id": "h0", "step": "waiting"}, {"recur": "weekly"}),  # a waiting task doesn't repeat
     ({"project_id": "h0", "step": "someday"}, {"recur": "weekly", "due": "2026-10-23"}),
 ])
@@ -3956,6 +3961,19 @@ def test_what_the_task_already_says_otherwise_leaves_it_as_typed(client, conn, f
     id, _ = added(client, conn, "grade hw on friday", **form)
     before = dict(db.get_task(conn, id))
     assert read(client, id) == NOTHING and dict(db.get_task(conn, id)) == before
+
+
+def test_what_the_title_says_wins_over_the_boxes(client, conn, fake_ai):
+    """As a title mark wins over its box (task_fields_from_form()): the Calendar's line always posts a Due."""
+    seed(conn)
+    fake_ai.answer = READ | {"title": "dentist", "due": "2026-10-23", "recur": "yearly", "remind": "2026-10-23 08:00",
+                             "category": "home"}
+    id, _ = added(client, conn, "dentist friday yearly, remind me at 8", due_date="2026-10-22", recur="monthly",
+                  remind_at="2026-10-30 09:00", category="Home", project_id="h0", step="next")
+    assert read(client, id)["changed"]
+    t = db.get_task(conn, id)
+    assert (t["label"], t["due_date"], t["recur"]) == ("Home: dentist", "2026-10-23", "yearly")
+    assert local(t["remind_at"]) == datetime(2026, 10, 23, 8, 0)
 
 
 def test_reading_gives_up_quietly(client, conn, fake_ai):

@@ -354,7 +354,7 @@ input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .add-more { display: flex; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .task-fields { display: block; }
 /* Smart add (static/app.js): a row just added, while its title is being read. */
-.task.reading .name { animation: reading .9s ease-in-out infinite alternate; }
+.task.reading .name, .cal a.ev.reading { animation: reading .9s ease-in-out infinite alternate; }
 @keyframes reading { to { opacity: .45; } }
 
 /* Picking "＋ New…" reveals the name box next to the select. */

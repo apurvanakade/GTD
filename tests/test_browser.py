@@ -175,6 +175,30 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     row.locator("button.suggestion").click()
     row.wait_for(state="detached")
     assert any(t["title"] == "book flights for the kitchen" and t["step"] == "later" for t in db.project_tasks(conn, 1))
+    # Filed another way (the File to menu) or ticked off, its suggestion is spent; a closed task's row offers none.
+    kept = "Object.keys(JSON.parse(sessionStorage.getItem('gtd-suggested')) || {})"
+    fake_ai.answer = read | {"title": "x", "project": "Kitchen"}
+    ids = []
+    for line in ("paint the shed for the kitchen", "sweep the porch for the kitchen"):
+        title.fill(line)
+        title.press("Enter")
+        row = page.locator("main li.task", has_text=line)
+        row.locator("button.suggestion").wait_for()
+        ids.append(row.get_attribute("data-id"))
+    row = page.locator(f"main li.task[data-id='{ids[0]}']")
+    row.hover()
+    row.locator("button.file-to").click()
+    page.locator(".file-menu .file-target[data-project='someday']").click()
+    row.wait_for(state="detached")
+    row = page.locator(f"main li.task[data-id='{ids[1]}']")
+    row.locator("form.done button").click()
+    row.locator(".check").wait_for()
+    assert not row.locator(".suggested").count() and not set(ids) & set(page.evaluate(kept))
+    page.evaluate(f"sessionStorage.setItem('gtd-suggested', JSON.stringify({{{ids[1]}: {{to: '1', place: 'Kitchen'}}}}))")
+    page.goto(live + "/done")
+    page.locator(f"main li.task[data-id='{ids[1]}']").wait_for()
+    assert not page.locator(f"main li.task[data-id='{ids[1]}'] .suggested").count()
+    page.goto(live + "/inbox")
     # Nothing to read out, or no answer: it stays as typed.
     fake_ai.answer = read | {"title": "call mum"}
     title.fill("call mum")
@@ -203,6 +227,23 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     page.locator("main li.task", has_text="ring Sam").locator("button.suggestion", has_text="→ Waiting").click()
     page.locator("main li.task", has_text="ring Sam").wait_for(state="detached")
     assert any(t["title"] == "ring Sam" for t in db.tasks_with_step(conn, "waiting"))
+
+
+def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
+    """The calendar's line always posts a Due (today); a date read from the title wins, and the grid follows."""
+    fake_ai.answer = {"title": "dentist", "category": "", "due": "2026-10-23", "recur": "", "remind": "", "project": "",
+                      "contexts": [], "list": ""}
+    page.goto(live + "/calendar?m=2026-10")
+    title = page.locator("main form.add input[name=title]")
+    title.fill("dentist friday")
+    title.press("Enter")
+    page.wait_for_selector("td[data-date='2026-10-23'] a.ev >> text=dentist")
+    assert not page.locator("table.cal a.ev", has_text="dentist friday").count()
+    assert not page.locator(".flashes", has_text="Read:").count()
+    t = next(t for t in db.open_tasks(conn) if t["title"] == "dentist")
+    assert t["due_date"] == "2026-10-23"
+    page.click("td[data-date='2026-10-20'] button.day")  # the table's own listeners still work
+    assert page.locator(".day-dialog").evaluate("d => d.open")
 
 
 def test_inbox_suggestions_are_taken_with_a_click(page, live, conn, fake_ai):
