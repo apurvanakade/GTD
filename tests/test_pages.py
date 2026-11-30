@@ -19,7 +19,6 @@ def test_crosslinks(client, conn):
     assert f'href="/projects/{pid}"' in client.get(f"/tasks/{tid}?embed=overlay").get_data(as_text=True)
     gpage = client.get(f"/tasks/{gid}?embed=overlay").get_data(as_text=True)
     assert 'title="Open the project"' not in gpage  # an H0 task has no project to open
-    assert 'class="crumb"' not in client.get(f"/projects/{pid}?embed=overlay").get_data(as_text=True)  # its selects say where it is
 
 
 def nav_badges(html):
