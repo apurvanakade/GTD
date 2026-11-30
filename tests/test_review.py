@@ -2,7 +2,7 @@ import re
 from datetime import datetime, timedelta
 
 import db
-from app import REVIEW_PHASES, REVIEW_STEPS
+from gtd.review import REVIEW_PHASES, REVIEW_STEPS
 from conftest import FETCH, NOW, TODAY, card, seed, someday, step_card
 
 

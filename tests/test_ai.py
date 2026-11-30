@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytest
 
 import db
-import app as app_module
+import gtd.smart_add
 from app import app
 from conftest import FETCH, TODAY, local, seed
 
@@ -158,7 +158,7 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
         threads.append(threading.Thread(target=work))
         threads[-1].start()
         threads[-1].join()
-    monkeypatch.setattr(app_module, "in_background", run)
+    monkeypatch.setattr(gtd.smart_add, "in_background", run)
     fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "list": "project", "project": "Kitchen"}
     r = client.post("/capture", data={"title": "pay rent on the 1st for the kitchen"})
     assert r.status_code == 302 and len(threads) == 1 and len(fake_ai.calls) == 1
@@ -182,7 +182,7 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
     # Anything raised on the thread is logged, never raised.
     def broken(c, id):
         raise RuntimeError("broken")
-    monkeypatch.setattr(app_module, "apply_reading", broken)
+    monkeypatch.setattr(gtd.smart_add, "apply_reading", broken)
     with caplog.at_level(logging.ERROR):
         assert client.post("/capture", data={"title": "ring the vet monday"}).status_code == 302
     assert len(threads) == 3 and "reading task" in caplog.text and "broken" in caplog.text

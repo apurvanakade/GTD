@@ -14,6 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import ai  # noqa: E402
 import db  # noqa: E402
 from app import app  # noqa: E402
+import gtd.review  # noqa: E402
 
 TODAY = date(2026, 10, 22)
 NOW = datetime(2026, 10, 22, 16, 0, tzinfo=timezone.utc)
@@ -37,7 +38,7 @@ def offline(monkeypatch):
     """No test calls the real API, whatever the shell's environment holds, and each starts with no failed call
     remembered."""
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
-    monkeypatch.setattr(sys.modules["app"], "_summary_failed", None)  # a test's failed summary doesn't hold up the next
+    monkeypatch.setattr(gtd.review, "_summary_failed", None)  # a test's failed summary doesn't hold up the next
 
 
 class FakeAI:

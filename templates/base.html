@@ -11,7 +11,7 @@
 {#- A record's parent, where Ctrl+↑ goes (app.js): a step's project, a project's list, a horizon's card… #}
 {% if up is defined %}<link rel="up" href="{{ up }}">{% endif %}
 </head>
-<body{% set read = reads() %}{% if read %} data-read="{{ read|join(' ') }}"{% endif %}{% if embed %} class="embed"{% endif %} data-contexts="{{ contexts|map(attribute='name')|join(' ') }}" data-categories="{{ categories|tojson|forceescape }}">
+<body{% set read = reads() %}{% if read %} data-read="{{ read|join(' ') }}"{% endif %}{% if embed %} class="embed"{% endif %} data-contexts="{{ contexts|map(attribute='name')|join(' ') }}" data-categories="{{ categories|tojson|forceescape }}" data-filing="{{ filing_rules()|tojson|forceescape }}">
 {#- In a frame (an overlay) the page is the record alone: no nav, bar, pill or dialogs. #}
 {# One list drives both the key handler and the help overlay. #}
 {% set go_keys = [('t', url_for('timer_view'), 'Timer'), ('c', url_for('calendar_view'), 'Calendar'),
@@ -37,7 +37,7 @@
   <button class="icon" title="Stop the timer" aria-label="Stop the timer">■</button>
 </form>
 {% elif stopped %}
-{#- Just stopped: the pill stays a while (STOPPED in app.py) to finish the task, start it again, or dismiss it. #}
+{#- Just stopped: the pill stays a while (STOPPED in gtd/core.py) to finish the task, start it again, or dismiss it. #}
 <div class="running-timer stopped">
   <span class="clock" title="This stretch">{{ ((stopped.end_time|epoch_ms - stopped.start_time|epoch_ms) / 1000)|hms }}</span>
   <a href="{{ url_for('task_view', id=stopped.task_id) }}">{{ stopped.title }}</a>

@@ -6,7 +6,8 @@ import sys
 import pytest
 
 import db
-from app import REVIEW_STEPS, app
+from app import app
+from gtd.review import REVIEW_STEPS
 from conftest import TODAY
 
 

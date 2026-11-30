@@ -6,7 +6,7 @@ from .timer import *  # noqa: F401,F403
 from .tags import *  # noqa: F401,F403
 from .project import *  # noqa: F401,F403
 from .tasks import *  # noqa: F401,F403
-from .tasks import _fit_step  # noqa: F401  (app.py's step_after() mirrors it)
+from .tasks import _fit_step  # noqa: F401  (gtd/forms.py's step_after() mirrors it)
 from .horizon import *  # noqa: F401,F403
 from .reference import *  # noqa: F401,F403
 from .convert import *  # noqa: F401,F403

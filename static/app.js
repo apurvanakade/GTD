@@ -1,5 +1,5 @@
 // Every page's JS (base.html loads it after the page); GO, the go-keys' targets, is set inline before it.
-// Every POST the JS makes in the background: marked as a fetch (app.py's fetched()), so the answer is for the JS. An
+// Every POST the JS makes in the background: marked as a fetch (fetched() in gtd/core.py), so the answer is for the JS. An
 // answer that isn't ok throws; one that made a project redraws the page's project lists (projectsSaved()).
 async function postFetch(url, body, {keepalive = false} = {}) {
   const r = await fetch(url, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body, keepalive});
@@ -8,7 +8,7 @@ async function postFetch(url, body, {keepalive = false} = {}) {
   return r;
 }
 // A fresh copy of this page, parsed, to redraw parts of it in place (refreshProjects(), readTask(), applyFilter()).
-// Marked as a fetch, so it doesn't use up what a page shows once (reads() in app.py). Throws on an answer that isn't
+// Marked as a fetch, so it doesn't use up what a page shows once (reads() in gtd/smart_add.py). Throws on an answer that isn't
 // ok. Never older than a copy already handed out: one overtaken by a copy asked for later, which came back first, is
 // that copy instead, so a slow answer can't redraw over a newer one.
 let freshAsked = 0, freshest = {n: 0, doc: null};
@@ -34,7 +34,7 @@ function post(url, body) {
   p.finally(() => posting.delete(p));
   return p;
 }
-// A background save that made a project (X-Projects-Changed, set by app.py) leaves every project list on the page
+// A background save that made a project (X-Projects-Changed, set by gtd/core.py) leaves every project list on the page
 // stale: the dropdowns (project_select()) and the drop panel (project_targets()), each marked data-projects with
 // its kind, and the File to menu (file_menu(), below). Redraw the marked ones from a fresh copy of the page, in place
 // (scripts keep their references), each select keeping its pick; drop the menu's cached copy, so its next opening
@@ -577,7 +577,7 @@ document.querySelectorAll('.balance').forEach(b => {
   input.addEventListener('change', save);
   input.addEventListener('pointerdown', () => document.addEventListener('pointerup', save, {once: true}));
 });
-// Contexts: one word, starting with a letter, as app.py's CONTEXT; spaces typed in a box become hyphens.
+// Contexts: one word, starting with a letter, as CONTEXT in gtd/forms.py; spaces typed in a box become hyphens.
 const contextName = raw => { const n = raw.trim().replace(/^@/, '').replace(/\s+/g, '-'); return /^\p{L}[\p{L}\p{N}_-]*$/u.test(n) ? n : null; };
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 // A task's contexts (context_picker() in _task.html): a click saves in the background. A name typed in the box turns
@@ -623,7 +623,7 @@ document.addEventListener('change', e => {
   }
   post(f.action, new FormData(f));
 });
-// Site info (the ? overlay): its contexts. A tick filters the working lists (the `contexts` cookie, read by app.py) at
+// Site info (the ? overlay): its contexts. A tick filters the working lists (the `contexts` cookie, read by gtd/core.py) at
 // once: what the filter decides on a filtered page (each [data-filtered]) is redrawn in place from a fresh copy of it,
 // under the overlay, so nothing else repaints. A filtered list's header says what's showing, and its × clears it. A
 // name saves when left, a name another context has asks first, as a merge; ✕ asks first.
@@ -759,7 +759,7 @@ document.addEventListener('change', e => {
 // Two boxes offer what's been typed before, best first (names starting so, then a word in them starting so, then
 // containing it): ↑ ↓ move, Tab, Enter or a click takes one, Esc leaves it as typed. A name typed in full offers nothing,
 // so Enter adds the task.
-// - @ at the end of a task's title (a line showing the marks' hint: split_title() in app.py; a task's own page): the
+// - @ at the end of a task's title (a line showing the marks' hint: split_title() in gtd/forms.py; a task's own page): the
 //   contexts so far. Taking one leaves the caret after it.
 // - A task's category box (category_input() in _task.html): every category used, on any task. Taking one moves on to
 //   the title. A category added here is offered from then on, without a reload.
@@ -1051,7 +1051,7 @@ function draggedTasks(li) {
   return li.classList.contains('selected') ? [...document.querySelectorAll('main li.selected')].filter(movableTask) : [li];
 }
 // Drop on a nav tab, and the dragged rows go where the tab means. Tasks (any task list's rows, the Projects tab's
-// folded-out steps, a calendar task) go to its `data-drop` (/tasks/to/<tab>, task_to_tab() in app.py): Timer times
+// folded-out steps, a calendar task) go to its `data-drop` (/tasks/to/<tab>, task_to_tab() in gtd/tasks.py): Timer times
 // it, Inbox sends it back, Next and Waiting make it that step (in its project, if any), Someday an H0 someday task,
 // Done completes it, Reference files it there. A project row (the Projects tab) goes only to Done
 // (`data-project-drop`, Done lists both kinds), closed as done with its open steps (/projects/<id>/done). The
