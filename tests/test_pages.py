@@ -1,3 +1,4 @@
+import json
 import os
 import re
 import time
@@ -280,10 +281,20 @@ def test_actions_stay_on_the_page_they_were_made_on(client, conn):
 
 
 def test_favicon(client):
+    """The static files: the favicon, and the modules, every static/*.js in the page's import map, stamped (?v=),
+    a stamped URL kept by the browser for a year and the plain one asked for again."""
     html = client.get("/next").get_data(as_text=True)
     assert 'rel="icon"' in html
     r = client.get("/static/favicon.svg")
     assert r.status_code == 200 and b"<svg" in r.data
+    imports = json.loads(re.search(r'<script type="importmap">(.*?)</script>', html, re.S).group(1))["imports"]
+    names = sorted(n for n in os.listdir(os.path.join(ROOT, "static")) if n.endswith(".js"))
+    assert sorted(imports) == [f"/static/{n}" for n in names] and "/static/net.js" in imports
+    assert all(re.fullmatch(rf"{re.escape(k)}\?v=\d+", v) for k, v in imports.items())
+    stamped = client.get(imports["/static/net.js"])
+    assert stamped.status_code == 200 and "max-age=31536000" in stamped.headers.get("Cache-Control", "")
+    plain = client.get("/static/net.js")
+    assert plain.status_code == 200 and "max-age=31536000" not in plain.headers.get("Cache-Control", "")
 
 
 def test_reference_page_shows_a_url_once(client, conn):

@@ -55,7 +55,7 @@ def same_origin_only():
 CAPTURE_VIEWS = {"inbox": ("", None), "next_view": ("h0", "next"), "waiting": ("h0", "waiting"),
                  "someday": ("h0", "someday")}
 
-# The context filter: the checkboxes on Site info (static/app.js), kept in the `contexts` cookie as ids joined by "-".
+# The context filter: the checkboxes on Site info (static/filter.js), kept in the `contexts` cookie as ids joined by "-".
 # It holds across pages but only thins the working lists: Next, Waiting and the Calendar. Not the Inbox,
 # where everything lands, nor Someday (its ideas aren't picked by context; a task's contexts are kept), the project pages, the review or the nav's dots.
 FILTERED_VIEWS = ("next_view", "waiting", "calendar_view")
@@ -127,7 +127,7 @@ def new_project_made(title, **fields):
 @app.after_request
 def projects_changed(r):
     """The page's project lists (project_select(), project_targets(), file_menu()) are stale once a project is made in the
-    background: the header has refreshProjects() in static/app.js redraw them all."""
+    background: the header has refreshProjects() in static/net.js redraw them all."""
     if g.get("projects_changed"):
         r.headers["X-Projects-Changed"] = "1"
     return r
