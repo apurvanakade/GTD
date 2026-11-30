@@ -190,6 +190,19 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     row.locator("button.suggestion").click()
     row.wait_for(state="detached")
     assert any(t["title"] == "book flights for the kitchen" and t["step"] == "later" for t in db.project_tasks(conn, 1))
+    # Its File to menu opened while it's read and picked once the row is redrawn: the redrawn row leaves.
+    fake_ai.answer = read | {"title": "fix the gate", "due": "2026-10-30"}
+    answer.clear()
+    title.fill("fix the gate by friday")
+    title.press("Enter")
+    page.wait_for_selector("main li.task.reading >> text=fix the gate by friday")
+    menu = open_file_menu(page, page.locator("main li.task", has_text="fix the gate by friday"))
+    answer.set()
+    page.wait_for_selector("main li.task:not(.reading) >> text=fix the gate")
+    assert not page.locator("main li.task", has_text="by friday").count()
+    menu.locator(".file-target[data-project='someday']").click()
+    page.locator("main li.task", has_text="fix the gate").wait_for(state="detached")
+    assert any(t["title"] == "fix the gate" for t in db.tasks_with_step(conn, "someday"))
     # Filed another way (the File to menu) or ticked off, its suggestion is spent; a closed task's row offers none.
     kept = "Object.keys(JSON.parse(sessionStorage.getItem('gtd-suggested')) || {})"
     fake_ai.answer = read | {"title": "x", "list": "project", "project": "Kitchen"}
@@ -274,6 +287,15 @@ def test_plus_inbox_dialog_captures(page, live, conn):
     page.wait_for_selector(".flashes", state="detached")
     assert not page.locator(".capture-dialog").evaluate("d => d.open") and page.evaluate("window.mark") == 1
     assert any(t["title"] == "from the dialog" for t in db.inbox_tasks(conn))
+    # A project it makes joins every project list on the page, the dialog's own File to too.
+    page.click(".add-inbox")
+    page.fill(".capture-dialog input[name=title]", "clear the loft")
+    page.select_option(".capture-dialog select[name=project_id]", "__new__")
+    page.fill(".capture-dialog input[name=new_project]", "Loft")
+    page.locator(".capture-dialog input[name=title]").press("Enter")
+    page.wait_for_selector(".flashes >> text=clear the loft")
+    page.wait_for_selector(".capture-dialog select[name=project_id] option:text-is('Loft')", state="attached")
+    page.wait_for_selector(".drop-panel .target:has-text('Loft')", state="attached")
     page.click(".add-inbox")
     page.fill(".capture-dialog input[name=title]", "meta enter in the dialog")
     page.locator(".capture-dialog .md-editor").click()
@@ -604,6 +626,22 @@ def test_drag_reorders_a_task_list(page, live, conn):
     with page.expect_response(lambda r: r.url.endswith("/tasks/order")):
         row(page, "third").locator(".grip").drag_to(row(page, "legacy orphan"), target_position={"x": 40, "y": 20})
     assert [t["title"] for t in db.inbox_tasks(conn)] == ["legacy orphan", "inbox item", "third"]
+    # Let go where nothing takes it: the drag is cancelled, its order put back and nothing saved.
+    page.keyboard.press("Escape")  # unselect
+    before, orders = titles(), []
+    page.on("request", lambda r: r.url.endswith("/tasks/order") and orders.append(r.url))
+    row(page, "legacy orphan").locator(".grip").hover()
+    page.mouse.down()
+    box = row(page, "third").bounding_box()
+    page.mouse.move(box["x"] + 40, box["y"] + box["height"] - 2, steps=5)
+    page.mouse.move(box["x"] + 45, box["y"] + box["height"] - 2)
+    page.wait_for_function("b => [...document.querySelectorAll('ul[data-reorder] > li.task .title')]"
+                           ".map(t => t.textContent).join() !== b", arg=",".join(before))  # moved while dragged
+    head = page.locator("header.page h1").bounding_box()
+    page.mouse.move(head["x"] + 5, head["y"] + 5, steps=5)  # off the list, over nothing that takes a drop
+    page.mouse.up()
+    page.wait_for_timeout(300)
+    assert titles() == before and orders == []
 
 
 def test_drag_reorders_projects(page, live, conn):
@@ -888,6 +926,17 @@ def test_notes_render_markdown_and_save_what_you_typed(page, live, conn):
         page.locator("input.big").focus()  # leaving the notes saves them
     assert db.get_reference(conn, pid)["notes"].replace("\r\n", "\n") == \
         "# Head\nsee **bold** and https://example.com\n- *new* linen"
+    # A record's link: a plain click places the caret, ⌘/Ctrl-click opens its overlay. A //host link isn't one.
+    db.update_reference(conn, pid, notes="see [tiles](/tasks/1) not [far](//example.com)")
+    page.goto(live + f"/reference?reference={pid}")
+    frame = page.frame_locator("dialog.overlay iframe")
+    link = frame.locator(".md-editor a")
+    expect(link).to_have_count(1)
+    link.click()
+    page.wait_for_timeout(300)
+    assert page.locator("dialog.overlay").count() == 1
+    link.click(modifiers=["ControlOrMeta"])
+    expect(page.locator("dialog.overlay")).to_have_count(2)
 
 
 def test_notes_caret_stays_after_a_typed_closing_marker_in_safari(webkit_page, live, conn):
@@ -926,6 +975,37 @@ def test_title_and_notes_save_themselves(page, live, conn):
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saved'")
     r = db.get_reference(conn, pid)
     assert (r["title"], r["notes"]) == ("Autosaved", "abcdef")
+    # Hiding the page while a save is on its way: its save waits for that one, so it can't conflict with it.
+    held, sent = [], []
+    page.on("request", lambda r: r.method == "POST" and "/autosave/" in r.url and sent.append(r.url))
+    page.route("**/autosave/**", lambda route: held.append(route) if route.request.method == "POST" and not held
+               else route.continue_())
+    page.locator(".md-editor").click()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type("g")
+    page.locator("form[data-autosave] input[name=title]").focus()  # a save, held on its way
+    page.wait_for_function("document.querySelector('.autosave').textContent === 'Saving…'")
+    page.locator(".md-editor").click()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type("h")
+    page.evaluate("Object.defineProperty(document, 'hidden', {value: true, configurable: true});"
+                  "document.dispatchEvent(new Event('visibilitychange'))")
+    page.wait_for_timeout(300)
+    assert len(sent) == 1
+    held[0].continue_()
+    page.wait_for_function("document.querySelector('.autosave').textContent === 'Saved' && "
+                           "document.querySelector('textarea[name=notes]').value.endsWith('gh')")
+    page.wait_for_timeout(300)
+    assert db.get_reference(conn, pid)["notes"] == "abcdefgh" and len(sent) == 2
+    # Refused for good (the item was deleted meanwhile): it says so and stops, so an overlay can close.
+    page.evaluate("delete document.hidden")
+    conn.execute("DELETE FROM reference WHERE id = ?", (pid,))
+    conn.commit()
+    page.locator(".md-editor").click()
+    page.keyboard.type("i")
+    assert page.evaluate("autosaved()") is True
+    assert page.locator(".autosave").text_content().startswith("Not saved")
+    page.errors[:] = [e for e in page.errors if "404 (NOT FOUND)" not in e]
 
 
 def test_autosave_conflict_keep_mine_and_merge(page, live, conn):
@@ -2138,8 +2218,11 @@ def contexts_row(page, name):
     return page.locator(f".context-list li:has(input[name=context_name][value={name}])")
 
 
-def test_the_context_menu_filters_with_the_list_in_view(page, live):
+def test_the_context_menu_filters_with_the_list_in_view(page, live, conn, fake_ai):
     page.goto(live + "/next")
+    wall = row(page, "measure wall").get_attribute("data-id")
+    page.evaluate(f"sessionStorage.setItem('gtd-suggested', JSON.stringify({{{wall}: {{to: '1', place: 'Kitchen'}}}}))")
+    page.reload()
     page.evaluate("window.stay = 1")
     menu = page.locator(".ctx-menu")
     pick = lambda name: menu.locator(".ctx-pick", has_text="@" + name)
@@ -2148,6 +2231,7 @@ def test_the_context_menu_filters_with_the_list_in_view(page, live):
     pick("morning").click()  # at once, the menu staying open over the thinned list
     row(page, "Home: sort mail").wait_for(state="detached")
     assert row(page, "measure wall").count() == 1 and pick("morning").get_attribute("aria-checked") == "true"
+    assert row(page, "measure wall").locator("button.suggestion").count() == 1  # a redrawn row keeps its suggestion
     assert menu.evaluate("m => m.matches(':popover-open')") and page.locator(".ctx-open").text_content() == "@morning"
     page.keyboard.press("Escape")
     assert not menu.evaluate("m => m.matches(':popover-open')")
@@ -2160,6 +2244,25 @@ def test_the_context_menu_filters_with_the_list_in_view(page, live):
     page.keyboard.press("?")  # Site info's ticks follow
     assert not contexts_row(page, "morning").locator("input[type=checkbox]").is_checked()
     assert page.evaluate("window.stay") == 1
+    page.keyboard.press("Escape")
+    # A row being read (smart add) stays marked through a redraw.
+    answer, ask = threading.Event(), fake_ai.create
+    fake_ai.create = lambda **kw: answer.wait(20) and ask(**kw)
+    fake_ai.answer = {"title": "water plants", "category": "", "due": "", "recur": "", "remind": "", "contexts": [],
+                      "list": "", "project": "", "reason": ""}
+    page.keyboard.press("@")
+    pick("morning").click()
+    row(page, "Home: sort mail").wait_for(state="detached")
+    page.keyboard.press("Escape")
+    title = page.locator("main form.capture input[name=title]")
+    title.fill("water plants")
+    title.press("Enter")
+    page.wait_for_selector("main li.task.reading >> text=water plants")  # added with the filter's @morning
+    page.locator(".ctx-filter .ctx-clear").click()
+    row(page, "Home: sort mail").wait_for()
+    assert "reading" in row(page, "water plants").get_attribute("class").split()
+    answer.set()
+    page.wait_for_selector("main li.task:not(.reading) >> text=water plants")
 
 
 def test_site_info_filters_every_working_list_but_not_the_inbox(page, live, conn):

@@ -1,4 +1,26 @@
 // Every page's JS (base.html loads it after the page); GO, the go-keys' targets, is set inline before it.
+// Every POST the JS makes in the background: marked as a fetch (app.py's fetched()), so the answer is for the JS. An
+// answer that isn't ok throws; one that made a project redraws the page's project lists (projectsSaved()).
+async function postFetch(url, body, {keepalive = false} = {}) {
+  const r = await fetch(url, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body, keepalive});
+  if (!r.ok) throw new Error(r.status);
+  projectsSaved(r);
+  return r;
+}
+// A fresh copy of this page, parsed, to redraw parts of it in place (refreshProjects(), readTask(), applyFilter()).
+// Marked as a fetch, so it doesn't use up what a page shows once (reads() in app.py). Throws on an answer that isn't
+// ok. Never older than a copy already handed out: one overtaken by a copy asked for later, which came back first, is
+// that copy instead, so a slow answer can't redraw over a newer one.
+let freshAsked = 0, freshest = {n: 0, doc: null};
+async function freshPage() {
+  const n = ++freshAsked;
+  const r = await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}});
+  if (!r.ok) throw new Error(r.status);
+  const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
+  if (freshest.n > n) return freshest.doc;
+  freshest = {n, doc};
+  return doc;
+}
 // A background save (tick-off, drag, filing): its response once saved, else false. If it fails, reload so the page
 // shows what was really saved.
 // Marked changed before it's sent, and tracked (postsSettled()), so an overlay closed at once still waits for it and
@@ -7,14 +29,7 @@ const posting = new Set();
 function postsSettled() { return Promise.allSettled([...posting]); }
 function post(url, body) {
   changed();
-  const p = (async () => {
-    try {
-      const r = await fetch(url, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body});
-      if (r.ok) { projectsSaved(r); return r; }
-    } catch {}
-    location.reload();
-    return false;
-  })();
+  const p = postFetch(url, body).catch(() => { location.reload(); return false; });
   posting.add(p);
   p.finally(() => posting.delete(p));
   return p;
@@ -29,7 +44,7 @@ let fileMenuHtml = null;  // the File to menu's HTML, fetched once (below); refr
 async function refreshProjects() {
   fileMenuHtml = null;
   try {
-    const fresh = new DOMParser().parseFromString(await (await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}})).text(), 'text/html');
+    const fresh = await freshPage();
     const kinds = {};  // kind → its fresh lists, in page order, matched to the page's in that order
     fresh.querySelectorAll('[data-projects]').forEach(el => (kinds[el.dataset.projects] ??= []).push(el));
     for (const el of document.querySelectorAll('[data-projects]')) {
@@ -41,11 +56,14 @@ async function refreshProjects() {
     }
   } catch {}  // only the lists go stale
 }
-// Files task rows (a drop on the drop panel, move.js; a pick in a row's File to menu, below) at /tasks/move.
-// Moved rows leave the list, the nav's dots follow and the move's messages (a dated next action went to the
-// calendar) show as toasts. Any row where the page asks (Waiting: a waiting step stays waiting), a target whose tasks
-// the page also lists (`data-stays`: H0 on Next), or a page with no drop panel (the Agenda, a project page, Search:
-// a filed row may stay, changed) redraws the page instead: it posts `reload`, so the messages wait for the redrawn page.
+// Files task rows at `url` with `data`: /tasks/move (a drop on the drop panel or a project's row, move.js; a pick in a
+// row's File to menu or its suggestion, below) or /tasks/to/<tab> (a drop on a nav tab, below). Moved rows leave the
+// list, the nav's dots follow and the move's messages (a dated next action went to the calendar) show as toasts.
+// The rows leave by their task ids, from the page as it is now, since smart add may have redrawn one (readTask())
+// since it was picked up. With `reload` the page is redrawn instead: it posts `reload`, so the messages wait for the
+// redrawn page. A move redraws any page where it asks (Waiting: a waiting step stays waiting), for a target whose tasks
+// the page also lists (`data-stays`: H0 on Next), or with no drop panel (the Agenda, a project page, Search: a filed
+// row may stay, changed).
 // A band's count (Someday's, `details.band > summary > b`) after rows left it or were ticked off in place: its open
 // rows. A band left with no row hides. Only the given rows' bands, so Done's (closed rows) never recount.
 const bandsOf = rows => new Set([...rows].map(li => li.closest('details.band')).filter(Boolean));
@@ -56,18 +74,23 @@ function recount(bands) {
     d.hidden = !d.querySelector('li.task');
   });
 }
-async function fileTasks(url, rows, data) {
+const moveReloads = data => {
   const panel = document.querySelector('.drop-panel');
-  const reload = !panel || 'reload' in panel.dataset || data.project_id === panel.dataset.stays;
+  return !panel || 'reload' in panel.dataset || data.project_id === panel.dataset.stays;
+};
+async function fileTasks(url, rows, data = {}, reload = moveReloads(data)) {
+  const ids = [...new Set([...rows].map(li => li.dataset.id))];
   const form = new URLSearchParams(data);
-  rows.forEach(li => form.append('id', li.dataset.id));
+  ids.forEach(id => form.append('id', id));
   if (reload) form.set('reload', '1');
   const r = await post(url, form);
   if (!r) return;
-  rows.forEach(li => keepSuggested(li.dataset.id));  // filed: smart add's suggestion is spent
+  ids.forEach(id => keepSuggested(id));  // filed (or done): smart add's suggestion is spent
   if (reload) return keepPeeks(), location.reload();  // the Projects tab's fold-outs stay open
-  const bands = bandsOf(rows);
-  rows.forEach(li => li.remove());
+  const now = [...document.querySelectorAll('main ul.tasks:not([data-projects-list]) > li.task[data-id]')]
+    .filter(li => ids.includes(li.dataset.id));
+  const bands = bandsOf(now);
+  now.forEach(li => li.remove());
   recount(bands);
   refreshNav();
   if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}  // saved: only a message is lost
@@ -139,10 +162,12 @@ document.addEventListener('click', e => {
 // elsewhere closes it (a popover, so in the top layer, over an overlay too).
 (() => {
   let menu = null, rows = [], button = null;
-  const load = async () => {
-    const html = fileMenuHtml ??= fetch('/tasks/file-to').then(r => r.ok ? r.text() : Promise.reject());
-    try { return await html; }
-    catch { if (fileMenuHtml === html) fileMenuHtml = null; return null; }
+  const load = async () => {  // dropped by refreshProjects() while on its way: fetched again, with the new project
+    for (;;) {
+      const html = fileMenuHtml ??= fetch('/tasks/file-to').then(r => r.ok ? r.text() : Promise.reject());
+      try { const menu = await html; if (fileMenuHtml === html) return menu; }
+      catch { if (fileMenuHtml === html) fileMenuHtml = null; return null; }
+    }
   };
   document.addEventListener('pointerover', e => { if (e.target.closest?.('button.file-to')) load(); });  // ready by the click
   const targets = () => [...menu.querySelectorAll('.file-target:not([hidden], :disabled)')];
@@ -302,11 +327,11 @@ document.addEventListener('submit', async e => {
 (() => {
   const ask = async fresh => {
     try {
-      const r = await asking(fetch('/review/summary', {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(fresh ? {fresh: 1} : {})}));
+      const r = await asking(postFetch('/review/summary', new URLSearchParams(fresh ? {fresh: 1} : {})));
       if (r.status !== 200) return false;
       document.querySelector('.review-summary').outerHTML = await r.text();
       return true;
-    } catch { return false; }  // offline
+    } catch { return false; }  // offline, or it failed
   };
   if (document.querySelector('.review-summary[data-load]')) ask(false);
   document.addEventListener('click', async e => {
@@ -352,19 +377,23 @@ document.querySelector('.add-inbox')?.addEventListener('click', capture);
 // On the calendar's grid (month and weeks), where a task is an `a.ev` in its day, not a row, the grid's days are
 // redrawn from the fresh page instead (the table itself stays, and with it the listeners calendar.html binds to it),
 // since the task may have moved to another day; the grid is the calendar's own view of it, so no "Read: …" toast.
+// A row redrawn while it waits (another task's redraw, the context filter's) is marked again (markReading()).
+const reading = new Set();  // the ids of the tasks being read
+const readRows = id => document.querySelectorAll(`li.task[data-id="${id}"], table.cal a.ev[data-id="${id}"]`);
+const markReading = () => reading.forEach(id => readRows(id).forEach(el => el.classList.add('reading')));
 async function readTask(id) {
   const grid = document.querySelector('table.cal > tbody[data-filtered]');
-  const rows = () => document.querySelectorAll(`li.task[data-id="${id}"], table.cal a.ev[data-id="${id}"]`);
-  rows().forEach(li => li.classList.add('reading'));
+  const rows = () => readRows(id);
+  reading.add(id);
+  markReading();
   let read = null;
   try {
-    const r = await asking(fetch(`/tasks/${id}/read`, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, keepalive: true}));
-    if (r.ok) read = await r.json();
-  } catch {}  // offline: it stays as typed
+    read = await (await asking(postFetch(`/tasks/${id}/read`, undefined, {keepalive: true}))).json();
+  } catch {}  // offline, or it failed: it stays as typed
   let shown = rows().length > 0;
   if (read?.changed && (shown || grid)) {
     try {
-      const fresh = new DOMParser().parseFromString(await (await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}})).text(), 'text/html');
+      const fresh = await freshPage();
       if (grid) {
         const days = fresh.querySelector('table.cal > tbody[data-filtered]');
         if (days) grid.innerHTML = days.innerHTML;
@@ -377,6 +406,8 @@ async function readTask(id) {
     } catch {}  // only the row is stale
     refreshNav();
   }
+  reading.delete(id);
+  markReading();  // the others', if this redraw dropped their mark
   rows().forEach(li => li.classList.remove('reading'));
   if (read?.suggestion) keepSuggested(id, read.suggestion);
   showSuggested();
@@ -391,8 +422,7 @@ document.querySelector('.capture-dialog form')?.addEventListener('submit', async
   e.preventDefault();
   const f = e.target;
   try {
-    const r = await fetch(f.action, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(new FormData(f))});
-    if (!r.ok) throw r.status;
+    const r = await postFetch(f.action, new URLSearchParams(new FormData(f)));
     f.reset();
     f.closest('dialog').close();
     const {flashes, read} = await r.json();
@@ -416,8 +446,7 @@ document.querySelector('.capture-dialog form')?.addEventListener('submit', async
   f.addEventListener('submit', async e => {
     e.preventDefault();
     try {
-      const r = await fetch(f.action, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(new FormData(f))});
-      if (!r.ok) throw r.status;
+      const r = await postFetch(f.action, new URLSearchParams(new FormData(f)));
       const {flashes, warned, read} = await r.json();
       toast(flashes);
       if (read) readTask(read);  // set even once the window has closed (keepalive)
@@ -490,7 +519,7 @@ document.addEventListener('reset', e => {  // back to its preset
 // A task page (form[data-save-on-change]) saves each field once it's changed: its selects reload the page, since what
 // it shows depends on them; its text boxes (category, due, repeats, remind; on Enter or on leaving) save in the background.
 // Title and notes are autosave.js's; "＋ New project…" waits for its name; a box whose 📅 picker is open waits for it.
-let fieldsSaved = Promise.resolve();  // the latest such background save; autosaved() (autosave.js) waits for it
+let fieldsSaved = Promise.resolve();  // the background saves, one after another; autosaved() (autosave.js) waits for them
 document.addEventListener('change', e => {
   const el = e.target, f = el.form;
   if (!f) return;
@@ -504,21 +533,19 @@ document.addEventListener('change', e => {
     const box = f.elements[name];
     if (box && !box.disabled) body.set(name, box.value);  // a disabled box (Repeats while someday or waiting) keeps its rule
   }
-  fieldsSaved = (async () => {
+  fieldsSaved = fieldsSaved.then(async () => {  // after the one before, so an older save can't land last
     try {
-      const r = await fetch(f.action, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body});
-      if (r.ok) {
-        changed();
-        const {flashes, saved} = await r.json();
-        for (const [name, value] of Object.entries(saved)) {  // how it read: "3pm" posted again later would read differently
-          const box = f.elements[name];
-          if (box.value === body.get(name) && box.value !== value) { box.value = value; box.dispatchEvent(new Event('input')); }
-        }
-        return toast(flashes);
+      const r = await postFetch(f.action, body);
+      changed();
+      const {flashes, saved} = await r.json();
+      for (const [name, value] of Object.entries(saved)) {  // how it read: "3pm" posted again later would read differently
+        const box = f.elements[name];
+        if (box.value === body.get(name) && box.value !== value) { box.value = value; box.dispatchEvent(new Event('input')); }
       }
+      return toast(flashes);
     } catch {}
     location.reload();
-  })();
+  });
 });
 // ⌘Enter (Ctrl+Enter) submits the form it's typed in, as its first submit button would (a task page's hidden Save, an
 // add line's ⏎, a dialog's Add). Not from the notes, where it cycles a line's list state (notes.js). A task page's
@@ -604,19 +631,17 @@ document.addEventListener('change', e => {
   const dialog = document.querySelector('.help-dialog');
   if (!dialog) return;  // in a frame
   const list = dialog.querySelector('.context-list'), showAll = dialog.querySelector('h3 .ctx-clear');
-  // Only the latest of several quick ticks is drawn; elsewhere than a filtered page the cookie is enough. Row events are
-  // delegated, so the new rows need no wiring. A failed fetch reloads, so the screen never shows the wrong filter.
-  let redraws = 0;
+  // Elsewhere than a filtered page the cookie is enough. Row events are delegated, so the new rows need no wiring; what
+  // the JS adds to rows (smart add's suggestions and `.reading`) is put back. Of several quick ticks the latest is
+  // drawn (freshPage()). A failed fetch reloads, so the screen never shows the wrong filter.
   const applyFilter = async () => {
     if (!document.querySelector('[data-filtered]')) return;
-    const mine = ++redraws;
     try {
-      const r = await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}});
-      if (!r.ok) throw r.status;
-      const fresh = new DOMParser().parseFromString(await r.text(), 'text/html').querySelectorAll('[data-filtered]');
-      if (mine !== redraws) return;
+      const fresh = (await freshPage()).querySelectorAll('[data-filtered]');
       document.querySelectorAll('[data-filtered]').forEach((el, i) => { el.innerHTML = fresh[i].innerHTML; });
       restoreBands();
+      showSuggested();
+      markReading();
     } catch { location.reload(); }
   };
   let stale = false;  // a rename or delete: the rows under the overlay no longer hold
@@ -708,11 +733,9 @@ document.addEventListener('change', e => {
     let row;
     stale = true;  // set now: the dialog's close handler may already be waiting on this save
     try {
-      const saving = fetch(`/contexts/${li.dataset.id}/rename`, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams({name: box.value})});
+      const saving = postFetch(`/contexts/${li.dataset.id}/rename`, new URLSearchParams({name: box.value}));
       renaming = saving.catch(() => {});
-      const r = await saving;
-      if (!r.ok) throw r.status;
-      row = await r.json();
+      row = await (await saving).json();
     } catch { return location.reload(); }
     toast(row.flashes);
     box.value = box.defaultValue = row.name;
@@ -1008,11 +1031,12 @@ if (clocks.length) setInterval(() => clocks.forEach(c => {
     if (e.target.closest?.('nav')) out = true;
     else if (listUnder(e)) e.preventDefault();
   });
-  document.addEventListener('dragend', () => {
+  // Let go where nothing takes it (dropEffect none: Esc, or off the list), the drag is cancelled: the order is put back.
+  document.addEventListener('dragend', e => {
     if (!dragged) return;
     const list = from, ids = rows(list).map(li => li.dataset.id);
     dragged.forEach(r => { r.classList.remove('dragging'); r.removeAttribute('draggable'); });
-    if (out) list.append(...before);
+    if (out || e.dataTransfer.dropEffect === 'none') list.append(...before);
     else if (ids.join() !== before.map(li => li.dataset.id).join()) post(list.dataset.reorder, new URLSearchParams({ids: ids.join(',')}));
     dragged = from = before = null;
   });
@@ -1073,24 +1097,11 @@ function draggedTasks(li) {
     rows.forEach(li => li.remove());
     refreshNav();
   };
-  // A task list's rows leave it in place, its flashes toasted. Anything else redraws the page, the flashes waiting
-  // for it: the Projects tab's steps (their project's ⚠ may change; the fold-outs stay open), the calendar's tasks
-  // (they may stay, recolored), the timer (its pill).
-  const tasksTo = async (rows, tab) => {
-    const inPlace = tab !== 'timer' && rows.every(li => li.matches('main ul.tasks > li.task'));
-    const form = new URLSearchParams();
-    rows.forEach(li => form.append('id', li.dataset.id));
-    if (!inPlace) form.set('reload', '1');
-    const r = await post(`/tasks/to/${tab}`, form);
-    if (!r) return;
-    rows.forEach(li => keepSuggested(li.dataset.id));  // filed (or done): smart add's suggestion is spent
-    if (!inPlace) return keepPeeks(), location.reload();
-    const bands = bandsOf(rows);
-    rows.forEach(li => li.remove());
-    recount(bands);
-    refreshNav();
-    if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}
-  };
+  // A task list's rows leave it in place (fileTasks()), its flashes toasted. Anything else redraws the page, the
+  // flashes waiting for it: the Projects tab's steps (their project's ⚠ may change; the fold-outs stay open), the
+  // calendar's tasks (they may stay, recolored), the timer (its pill).
+  const tasksTo = (rows, tab) => fileTasks(`/tasks/to/${tab}`, rows, {},
+    tab === 'timer' || !rows.every(li => li.matches('main ul.tasks > li.task')));
 })();
 // Search suggests fuzzy title matches as you type; Enter or a click opens the highlighted one.
 // With no suggestions, Enter falls back to the full-text results page.
@@ -1116,8 +1127,8 @@ function draggedTasks(li) {
     }, 80);
   });
   input.addEventListener('keydown', e => {
-    if (e.key === 'Escape') { items = []; show(); input.blur(); }
-    if (!items.length) return;
+    if (e.key === 'Escape') { clearTimeout(timer); seq++; items = []; show(); input.blur(); }  // an answer on its way is dropped
+    if (!items.length || box.hidden) return;  // none shown (a click elsewhere hid them): Enter searches the full text
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       active = (active + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length;
@@ -1147,6 +1158,8 @@ document.addEventListener('submit', async e => {
   const f = e.target;
   if (!f.classList.contains('done')) return;
   e.preventDefault();
+  if (f.querySelector('button').disabled) return;
+  f.querySelector('button').disabled = true;  // a second click while it's on its way does nothing
   if (!await post(f.action)) return;
   const li = f.closest('li');
   keepSuggested(li.dataset.id);  // done: smart add's suggestion is spent
@@ -1256,10 +1269,11 @@ if (frameElement) {
     if (e.key === 'Escape' && !document.querySelector('dialog[open], :popover-open:not(.flashes)')) frameElement.closest('dialog')?.querySelector('.close')?.click();
   });
 }
-// A record's link opens its overlay, in a frame too (on the page around it).
+// A record's link opens its overlay, in a frame too (on the page around it). Not from a notes editor, where a plain
+// click places the caret and ⌘/Ctrl-click opens it (notes.js).
 document.addEventListener('click', e => {
   const a = e.target.closest('a[href]'), path = a && recordOf(a.href);
-  if (!path || !top.overlays || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  if (!path || a.closest('.md-editor') || !top.overlays || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
   top.overlays.open(path, listOf(a));
 });

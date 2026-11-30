@@ -13,16 +13,20 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
   const fields = ["title", "notes"].map(n => form.elements[n]).filter(Boolean);
   const norm = s => (s ?? "").replace(/\r\n?/g, "\n").trim();
   const base = Object.fromEntries(fields.map(f => [f.name, f.value]));
-  let timer = null, inflight = null, again = false, conflict = false;
+  let timer = null, inflight = null, again = false, conflict = false, refused = false;
 
   const dirty = () => fields.filter(f => norm(f.value) !== norm(base[f.name]) && (f.name !== "title" || f.value.trim()));
   const set = (f, v) => (f.setText ? f.setText(v) : (f.value = v));
 
-  // Resolves true once everything typed is saved, false on a conflict or a failure.
+  // Resolves true once everything typed is saved, false on a conflict or a failure (retried). A save asked for while
+  // one is on its way waits for it (hiding the page too), so it sends that one's text as its base and can't conflict
+  // with it. Refused for good (a 4xx: the record was deleted meanwhile), it says so and stops, resolving true, so an
+  // overlay can still close.
   function save(keepalive = false) {
     clearTimeout(timer);
     if (conflict) return Promise.resolve(false);
-    if (inflight && !keepalive) { again = true; return inflight.then(() => save()); }
+    if (refused) return Promise.resolve(true);
+    if (inflight) { again = true; return inflight.then(() => save(keepalive)); }
     const send = dirty();
     if (!send.length) return Promise.resolve(true);
     const sent = Object.fromEntries(send.map(f => [f.name, f.value]));
@@ -32,6 +36,7 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
     inflight = fetch(url, { method: "POST", body, keepalive })
       .then(async r => {
         if (r.status === 409) { showConflict(await r.json()); return false; }
+        if (r.status >= 400 && r.status < 500) { refuse(r.status); return true; }
         if (!r.ok) throw new Error(r.status);
         Object.assign(base, sent);
         changed();  // app.js: in a task's overlay, the page under it reloads on closing
@@ -44,6 +49,13 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
   }
 
   savers.push(() => save());
+
+  function refuse(code) {
+    refused = true;
+    const why = code === 404 ? "Not saved: it was deleted elsewhere." : `Not saved (error ${code}).`;
+    status.textContent = why;
+    (top.toast || toast)([why]);  // on the page around an overlay, so it's seen once the overlay closes
+  }
 
   form.addEventListener("submit", async e => {
     if (form.dataset.saved) return;  // saved just now: let it go
