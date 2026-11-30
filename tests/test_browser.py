@@ -138,9 +138,10 @@ def test_done_then_project_opens_the_project_to_pick_next(page, live, conn):
 
 
 def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
-    read = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
-    fake_ai.answer = read | {"title": "pay rent", "due": "2026-11-01", "recur": "monthly", "project": "Kitchen",
-                             "contexts": ["errands"], "category": "Home"}
+    read = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "contexts": [], "list": "", "project": "",
+            "reason": ""}
+    fake_ai.answer = read | {"title": "pay rent", "due": "2026-11-01", "recur": "monthly", "list": "project",
+                             "project": "Kitchen", "contexts": ["errands"], "category": "Home", "reason": "a home bill"}
     answer, ask = threading.Event(), fake_ai.create
     fake_ai.create = lambda **kw: answer.wait(20) and ask(**kw)  # Claude takes its time
     page.goto(live + "/inbox")
@@ -155,7 +156,9 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     asking = page.locator(".asking:popover-open")  # the ✻ while Claude is asked
     asking.wait_for()
     answer.set()
-    row.locator("button.suggestion", has_text="→ Kitchen").wait_for()  # where it goes is only suggested
+    chip = row.locator("button.suggestion", has_text="→ Kitchen")
+    chip.wait_for()  # where it goes is only suggested
+    assert chip.get_attribute("title") == "a home bill"
     asking.wait_for(state="detached")
     # What it did, in a toast that stays while pointed at, its task a link that opens it.
     toast = page.locator(".flashes", has_text="Read: Home: pay rent · due Sun Nov 1 · ↻ monthly · @errands · → Kitchen?")
@@ -180,7 +183,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     row.wait_for()
     assert not row.locator(".suggested").count() and len(fake_ai.calls) == 1
     # Taken with a click: filed there, as a drop would.
-    fake_ai.answer = read | {"title": "book flights", "project": "Kitchen"}
+    fake_ai.answer = read | {"title": "book flights", "list": "project", "project": "Kitchen"}
     title.fill("book flights for the kitchen")
     title.press("Enter")
     row = page.locator("main li.task", has_text="book flights for the kitchen")  # only a place read: as typed
@@ -189,7 +192,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     assert any(t["title"] == "book flights for the kitchen" and t["step"] == "later" for t in db.project_tasks(conn, 1))
     # Filed another way (the File to menu) or ticked off, its suggestion is spent; a closed task's row offers none.
     kept = "Object.keys(JSON.parse(sessionStorage.getItem('gtd-suggested')) || {})"
-    fake_ai.answer = read | {"title": "x", "project": "Kitchen"}
+    fake_ai.answer = read | {"title": "x", "list": "project", "project": "Kitchen"}
     ids = []
     for line in ("paint the shed for the kitchen", "sweep the porch for the kitchen"):
         title.fill(line)
@@ -243,8 +246,8 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
 
 def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
     """The calendar's line always posts a Due (today); a date read from the title wins, and the grid follows."""
-    fake_ai.answer = {"title": "dentist", "category": "", "due": "2026-10-23", "recur": "", "remind": "", "project": "",
-                      "contexts": [], "list": ""}
+    fake_ai.answer = {"title": "dentist", "category": "", "due": "2026-10-23", "recur": "", "remind": "", "contexts": [],
+                      "list": "", "project": "", "reason": ""}
     page.goto(live + "/calendar?m=2026-10")
     title = page.locator("main form.add input[name=title]")
     title.fill("dentist friday")
@@ -256,32 +259,6 @@ def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
     assert t["due_date"] == "2026-10-23"
     page.click("td[data-date='2026-10-20'] button.day")  # the table's own listeners still work
     assert page.locator(".day-dialog").evaluate("d => d.open")
-
-
-def test_inbox_suggestions_are_taken_with_a_click(page, live, conn, fake_ai):
-    twin, grout = db.add_task(conn, "Lay tiles"), db.add_task(conn, "grout colour")
-    item = {"list": "", "project": "", "contexts": [], "duplicate": 0, "reason": ""}
-    page.goto(live + "/inbox")
-    page.click("button.suggest-filing")  # nothing to suggest: a word, no chips
-    page.wait_for_selector(".flashes >> text=No suggestions.")
-    fake_ai.answer = {"items": [item | {"id": twin, "duplicate": 3, "reason": "the Kitchen step"},
-                                item | {"id": grout, "list": "project", "project": "Kitchen", "contexts": ["morning"], "reason": "tiling"}]}
-    page.click("button.suggest-filing")
-    chip = page.locator(f"li.task[data-id='{grout}'] button.suggestion")
-    chip.wait_for()
-    assert (chip.inner_text(), chip.get_attribute("title")) == ("→ Kitchen @morning", "tiling")
-    assert db.get_task(conn, grout)["inbox"]  # nothing moves on its own
-    page.click("button.suggest-filing")  # asked again: the chips are replaced, not doubled
-    page.wait_for_function(f"document.querySelectorAll('li.task[data-id=\"{grout}\"] .suggestion').length === 1")
-    chip.click()
-    page.wait_for_selector(f"li.task[data-id='{grout}']", state="detached")
-    t = db.get_task(conn, grout)
-    assert (t["project_id"], t["step"], t["contexts"]) == (1, "later", "morning")
-    same = page.locator(f"li.task[data-id='{twin}'] a.suggestion")
-    assert same.inner_text() == "= lay tiles"
-    same.click()  # the task it looks like, in its overlay
-    page.wait_for_selector("dialog.overlay iframe[src*='/tasks/3']")
-    assert db.get_task(conn, twin)["inbox"]
 
 
 def test_plus_inbox_dialog_captures(page, live, conn):

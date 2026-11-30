@@ -462,7 +462,7 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 .task .name .title { margin-right: 6px; }
 .task .proj { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
 .task .ctx { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
-/* The Inbox's suggestions (static/app.js): where the item might go, one click to take it; an open task like it. */
+/* Smart add's suggestion (static/app.js): where the task might go, one click to take it. */
 .task .suggestion { color: var(--accent); font-size: var(--fs-s); white-space: nowrap; padding: 0 4px; }
 .task .suggested { white-space: nowrap; }
 .task .unsuggest { min-width: 0; padding: 0 4px; font-size: var(--fs-s); color: var(--muted); }  /* × beside a suggestion: turn it down */

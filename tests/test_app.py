@@ -3845,7 +3845,8 @@ def test_send_to_inbox_keeps_only_title_category_and_notes(client, conn):
 
 # --- smart add (ai.py) -----------------------------------------------------
 
-READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
+READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "contexts": [], "list": "", "project": "",
+        "reason": ""}
 NOTHING = {"changed": False, "suggestion": None, "said": [], "flashes": []}
 
 
@@ -3875,7 +3876,8 @@ def test_without_a_key_nothing_is_read_and_nothing_asks(client, conn):
 def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     seed(conn)
     fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "remind": "2026-10-31 09:00",
-                             "project": "kitchen", "contexts": ["@Errands", "morning"], "category": "home", "list": "waiting"}
+                             "list": "project", "project": "kitchen", "contexts": ["@Errands", "morning"], "category": "home",
+                             "reason": " part of  the kitchen "}
     line = "pay rent on the 1st, remind me the day before, waiting"
     id, asked = added(client, conn, line)
     assert asked == id and not fake_ai.calls  # added at once, as typed: nothing waits for Claude
@@ -3887,7 +3889,7 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert (t["label"], t["due_date"], t["contexts"], t["inbox"], t["project_id"], t["step"]) == (
         "Home: pay rent", "2026-11-01", "errands morning", 1, None, None)
     assert local(t["remind_at"]) == datetime(2026, 10, 31, 9, 0)
-    assert answer["changed"] and answer["suggestion"] == {"to": "1", "place": "Kitchen"}
+    assert answer["changed"] and answer["suggestion"] == {"to": "1", "place": "Kitchen", "reason": "part of the kitchen"}
     text, links = said(answer)
     assert text.startswith("Read: Home: pay rent · due Sun Nov 1 · 🔔 ") and text.endswith(" · @errands @morning · → Kitchen?")
     assert links == {"Home: pay rent": f"/tasks/{id}", "Kitchen?": "/projects/1"}  # each opens its overlay
@@ -3895,31 +3897,45 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert sent["model"] == "claude-haiku-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
     assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
     lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
-    assert "Kitchen" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
-    assert "Thursday 2026-10-22" in asked and "pay rent on the 1st" in asked and "2026-10-22" not in sent["system"][0]["text"]
+    assert "Kitchen (outcome: Kitchen retiled)" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
+    assert "Filed in: the inbox" in asked and "Thursday 2026-10-22" in asked and "pay rent on the 1st" in asked and "2026-10-22" not in sent["system"][0]["text"]
     assert "inbox item" not in lists + asked  # no other task is sent
     # A repeat needs a date, as on an add form: today. A list is an H0 step, suggested unless it's there already.
     fake_ai.answer = READ | {"title": "water plants", "recur": "Every  3 days", "list": "next"}
     id, _ = added(client, conn, "water plants every 3 days, next")
     answer = read(client, id)
-    assert answer["suggestion"] == {"to": "h0", "place": "Next"} and said(answer)[1]["Next?"] == "/next"
+    assert answer["suggestion"] == {"to": "h0", "place": "Next", "reason": ""} and said(answer)[1]["Next?"] == "/next"
     t = db.get_task(conn, id)
     assert (t["title"], t["recur"], t["due_date"], t["inbox"]) == ("water plants", "every 3 days", TODAY.isoformat(), 1)
     id, _ = added(client, conn, "water plants every 3 days, next", project_id="h0", step="next")
-    assert read(client, id)["suggestion"] is None
+    assert read(client, id)["suggestion"] is None and "Filed in: Next" in fake_ai.calls[-1]["messages"][0]["content"]
+    # A repeat isn't suggested for Waiting or Someday, whose Repeats box is off; what's read is still set.
+    fake_ai.answer = READ | {"title": "water plants", "recur": "weekly", "list": "someday"}
+    id, _ = added(client, conn, "water plants weekly someday")
+    answer = read(client, id)
+    assert answer["changed"] and answer["suggestion"] is None and db.get_task(conn, id)["recur"] == "weekly"
+    # A guess, with nothing read: Reference, or a project by its outcome; one the app doesn't have is left out.
+    fake_ai.answer = READ | {"title": "wifi password is hunter2", "list": "reference", "reason": "nothing to do"}
+    id, _ = added(client, conn, "wifi password is hunter2")
+    answer = read(client, id)
+    assert answer["suggestion"] == {"to": "reference", "place": "Reference", "reason": "nothing to do"}
+    assert said(answer)[1]["Reference?"] == "/reference" and db.get_task(conn, id)["title"] == "wifi password is hunter2"
+    for wrong in ({"list": "project", "project": "Garden"}, {"list": "project", "project": "Done proj"}, {"list": "later"}):
+        fake_ai.answer = READ | {"title": "grout colour"} | wrong
+        assert read(client, added(client, conn, "grout colour")[0]) == NOTHING
     # Only a place read: the title stays as typed, since the suggestion may be turned down.
-    fake_ai.answer = READ | {"title": "book flights", "project": "Kitchen", "list": "someday"}
+    fake_ai.answer = READ | {"title": "book flights", "list": "project", "project": "Kitchen"}
     id, _ = added(client, conn, "book flights for the kitchen someday")
     answer = read(client, id)
-    assert answer | {"said": []} == NOTHING | {"suggestion": {"to": "1", "place": "Kitchen"}}
+    assert answer | {"said": []} == NOTHING | {"suggestion": {"to": "1", "place": "Kitchen", "reason": ""}}
     assert said(answer)[0] == "Read: book flights for the kitchen someday · → Kitchen?"
     assert db.get_task(conn, id)["title"] == "book flights for the kitchen someday"
     id, _ = added(client, conn, "book flights for the kitchen someday", project_id="1")  # there already: nothing to suggest
     assert read(client, id)["suggestion"] is None
     # A place and a date: the date's words leave the title, the place's stay (the answer keeps them, UNDERSTAND).
-    fake_ai.answer = READ | {"title": "buy tiles for the kitchen", "due": "2026-10-23", "project": "Kitchen"}
+    fake_ai.answer = READ | {"title": "buy tiles for the kitchen", "due": "2026-10-23", "list": "project", "project": "Kitchen"}
     id, _ = added(client, conn, "buy tiles for the kitchen friday")
-    assert read(client, id)["suggestion"] == {"to": "1", "place": "Kitchen"}
+    assert read(client, id)["suggestion"]["to"] == "1"
     t = db.get_task(conn, id)
     assert (t["title"], t["due_date"], t["inbox"]) == ("buy tiles for the kitchen", "2026-10-23", 1)
     assert "Keep the words that name a project or a list" in fake_ai.calls[-1]["system"][0]["text"]
@@ -3964,7 +3980,7 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
         threads[-1].start()
         threads[-1].join()
     monkeypatch.setattr(app_module, "in_background", run)
-    fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "project": "Kitchen"}
+    fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "list": "project", "project": "Kitchen"}
     r = client.post("/capture", data={"title": "pay rent on the 1st for the kitchen"})
     assert r.status_code == 302 and len(threads) == 1 and len(fake_ai.calls) == 1
     t = db.get_task(conn, max(t["id"] for t in db.open_tasks(conn)))
@@ -3998,12 +4014,9 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
     {"title": ""}, {"title": 5},
     {"title": "pay rent", "due": "the 32nd"}, {"title": "pay rent", "recur": "every other tuesday"},  # unreadable
     {"title": "pay rent", "remind": "2026-10-22 09:00"},  # already past
-    {"title": "pay rent", "project": "Garden"}, {"title": "pay rent", "project": "Done proj"},  # no such open project
     {"title": "pay rent", "contexts": ["nowhere"]}, {"title": "pay rent", "category": "Money"},
-    {"title": "pay rent", "list": "later"}, {"title": "pay rent", "contexts": "errands"},
+    {"title": "pay rent", "contexts": "errands"},
     {"title": "call"},  # reworded, nothing read out of it
-    {"title": "pay rent", "recur": "monthly", "list": "waiting"},  # a waiting or someday task doesn't repeat
-    {"title": "pay rent", "recur": "monthly", "list": "someday"},
     {"title": "Errands: call mum", "category": "Home"},  # a leading category the answer doesn't take
 ])
 def test_an_answer_that_cant_be_used_leaves_the_task_as_typed(client, conn, fake_ai, answer):
@@ -4073,53 +4086,6 @@ def test_reading_gives_up_quietly(client, conn, fake_ai):
     fake_ai.create = retitled
     assert read(client, id) == NOTHING and db.get_task(conn, id)["due_date"] is None
 
-
-# --- inbox suggestions (ai.py) ---------------------------------------------
-
-def test_inbox_suggestions(client, conn, fake_ai):
-    assert client.post("/inbox/suggest").get_json() == {"suggestions": []} and not fake_ai.calls  # an empty inbox: not asked
-    assert 'class="suggest-filing"' not in client.get("/inbox").get_data(as_text=True)
-    seed(conn)
-    twin, grout = db.add_task(conn, "Lay tiles"), db.add_task(conn, "grout colour")
-    assert 'class="suggest-filing"' in client.get("/inbox").get_data(as_text=True)
-    item = {"list": "", "project": "", "contexts": [], "duplicate": 0, "reason": ""}
-    fake_ai.answer = {"items": [
-        item | {"id": twin, "duplicate": 3, "reason": "the Kitchen step"},
-        item | {"id": grout, "list": "project", "project": "kitchen", "contexts": ["@Morning", "nowhere"], "reason": " part of  the kitchen "},
-        item | {"id": 1, "list": "waiting", "duplicate": 5},  # vacuum wasn't offered as its duplicate
-        item | {"id": 9, "list": "project", "project": "Garden"},  # no such project: nothing to suggest
-        item | {"id": 2, "list": "next"}, item | {"id": 999, "list": "next"},  # not inbox items
-        item | {"id": 9, "list": "reference", "contexts": ["morning"]}, "junk", item | {"id": 9, "list": "later"}]}
-    assert client.post("/inbox/suggest").get_json() == {"suggestions": [
-        {"id": twin, "to": "", "place": "", "contexts": [], "reason": "the Kitchen step", "duplicate": {"id": 3, "title": "lay tiles"}},
-        {"id": grout, "to": "1", "place": "Kitchen", "contexts": ["morning"], "reason": "part of the kitchen", "duplicate": None},
-        {"id": 1, "to": "waiting", "place": "Waiting", "contexts": [], "reason": "", "duplicate": None},
-        {"id": 9, "to": "reference", "place": "Reference", "contexts": [], "reason": "", "duplicate": None}]}
-    sent = fake_ai.calls[0]
-    lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
-    assert "Kitchen: Kitchen retiled" in lists and "morning" in lists and "Done proj" not in lists
-    assert f"id {twin}: Lay tiles" in asked and 'id 3 "lay tiles" (Kitchen)' in asked and "grout colour" in asked
-    assert "vacuum" not in lists + asked and "from email" not in asked  # only the inbox's titles and their look-alikes
-    assert fake_ai.options == {"timeout": 30}
-    # One click accepts: the drop panel's move, with the contexts.
-    assert client.post("/tasks/move", data={"id": grout, "project_id": "1", "contexts": "morning nowhere"}).status_code == 204
-    t = db.get_task(conn, grout)
-    assert (t["project_id"], t["step"], t["contexts"]) == (1, "later", "morning")
-    assert "nowhere" not in [x["name"] for x in db.contexts(conn)]
-    # No answer, or one that isn't a list of items: nothing suggested.
-    for fake_ai.answer in ({"items": "none"}, {}):
-        assert client.post("/inbox/suggest").get_json() == {"suggestions": []}
-    fake_ai.error = TimeoutError("slow")
-    assert client.post("/inbox/suggest").get_json() == {"suggestions": []}
-
-
-def test_no_suggest_button_without_a_key(client, conn):
-    seed(conn)
-    assert 'class="suggest-filing"' not in client.get("/inbox").get_data(as_text=True)
-    assert client.post("/inbox/suggest").get_json() == {"suggestions": []}
-
-
-# --- weekly-review summary (ai.py) -----------------------------------------
 
 def test_review_digest_is_the_weeks_facts(client, conn):
     seed(conn)
