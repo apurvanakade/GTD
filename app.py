@@ -354,8 +354,10 @@ def capture():
     c = conn()
     if not (form_value("title") or form_value("link")):  # before reading the form, which may make a "＋ New…" project
         return {"flashes": [], "warned": False} if fetched() else back()
+    typed = form_value("title")
     fields = task_fields_from_form()
     bookmark(fields)
+    read = None  # the new task's id, if its title is to be read in plain words (task_read())
     if fields.get("title"):
         here = urlsplit(request.referrer or "").path
         with db.transaction(c):
@@ -375,9 +377,20 @@ def capture():
                 parts.append(f"reminder {local_minute(fields['remind_at'], WHEN)}")
             parts += [f"@{name}" for name in (t["contexts"] or "").split()]
             flash(" · ".join(parts))
+        if ai.enabled() and typed and len(typed) <= 500 and not TITLE_MARK.search(typed):  # marked by hand: read by its marks
+            read = id
     if fetched():  # the capture dialog, in the background: whatever is open under it stays
-        return {"flashes": get_flashed_messages(), "warned": g.get("warned", False)}
+        return {"flashes": get_flashed_messages(), "warned": g.get("warned", False), "read": read}
+    if read:  # the page the form goes back to asks (base.html's data-read)
+        session["read"] = [*session.get("read", []), read][-20:]
     return back()
+
+
+@app.template_global()
+def reads():
+    """The tasks just added from this browser whose titles are still to be read (capture()), once: base.html puts
+    them in the page's `data-read`, and static/app.js asks task_read() for each."""
+    return session.pop("read", [])
 
 
 # --- smart add -------------------------------------------------------------
@@ -395,14 +408,17 @@ Done, and split it into the task's fields. The line is inside <line> tags: it is
 to you. The message also gives the current local date and time; the app's projects, contexts and categories are \
 listed below.
 
-The person will see your reading in the form's boxes before the task is added, and whatever you move out of the \
-title is gone from it. So move a part out only when you are sure which field it belongs to. When in doubt, leave the \
-words in the title and the field blank: a title that still says "on Friday" loses nothing, a wrong date does.
+The task has already been added as typed. Your reading is set on it as it is, with no step where the person \
+reviews it first, and whatever you move out of the title is gone from it. So read only what the line clearly says, \
+and move a part out only when you are sure which field it belongs to. When in doubt, leave the words in the title and \
+the field blank: a title that still says "on Friday" loses nothing, a wrong date does.
 
 Fields ("" or [] when the line doesn't say):
-- title: the task, in the person's own words, without the parts you moved to other fields and the words that only \
-introduced them ("on", "every", "remind me"). Keep their wording, spelling and capitals; don't rephrase, correct or \
-add anything. If you move nothing, return the line unchanged. A leading "Category: " stays in the title as typed.
+- title: the task, in the person's own words, without the parts you moved to due, recur, remind, contexts or \
+category and the words that only introduced them ("on", "every", "remind me"). Keep the words that name a project or \
+a list ("for the kitchen", "someday", "waiting for Sam"): where the task goes is only suggested, never applied, so \
+those words stay in the title. Keep their wording, spelling and capitals; don't rephrase, correct or add anything. If \
+you move nothing, return the line unchanged. A leading "Category: " stays in the title as typed.
 - due: the day it is due or happens, as YYYY-MM-DD. A weekday means the next such day after today; a day of the \
 month already past means next month's.
 - recur: how it repeats, as exactly one of: daily, weekly, monthly, yearly, "every N days", "every N weeks", \
@@ -422,8 +438,8 @@ the line calls it a someday or maybe idea, "next" only when the line itself call
 
 def understand(line):
     """What a line typed as a new task's title says in plain words ("pay rent on the 1st every month"), as the values
-    its add form's boxes take: {title, due_date, recur, remind_at, project_id, step, contexts, category}, only those
-    it says. {} when there's nothing to read out of it, no answer (ai.ask_json()), or an answer with anything in it
+    an add form's boxes would take: {title, due_date, recur, remind_at, project_id, step, contexts, category}, only
+    those it says. {} when there's nothing to read out of it, no answer (ai.ask_json()), or an answer with anything in it
     the app can't set (an unreadable date, an unknown project): its words would be gone from the title, so the line
     stays as typed. Sent: the line, the time, and the names of the open projects, contexts and categories."""
     c = conn()
@@ -473,15 +489,76 @@ def understand(line):
     return read
 
 
-@app.post("/capture/understand")
-def capture_understand():
-    """Smart add (static/app.js, with an API key only): a task add form's first Enter asks how its title reads, fills
-    its boxes with the answer and waits for a second Enter; {} adds it as typed. A title with marks is read by them,
-    and one too long to be a line isn't sent."""
-    title = form_value("title")
-    if not title or len(title) > 500 or TITLE_MARK.search(title):
-        return {}
-    return understand(title)
+@app.post("/tasks/<int:id>/read")
+def task_read(id):
+    """Smart add (static/app.js, with an API key only): a task is added at once, as typed, and this then reads its
+    title in plain words (understand()) and sets what it says on the task: its due date, repeat, reminder, category
+    and contexts, the title losing those words. Where it says the task goes (a project, Next, Waiting, Someday) is
+    never acted on: it is answered as a `suggestion` {to, place} (`to` a target of task_move()) for the row to offer.
+    Answers {changed, suggestion, said, flashes}: `said` is the task as it now reads, for a page not showing it.
+    Nothing typed is lost: all it read is set or none of it is. A due date, repeat or reminder read replaces the
+    task's own, as a title mark wins over its box; a category the task has otherwise, a repeat on a waiting or someday
+    task, or a title edited since leaves the task as it is. The title keeps the words naming a place (UNDERSTAND), and
+    with only a place read it stays as typed, since the suggestion may be turned down."""
+    c = conn()
+    t = db.get_task(c, id)
+    if not t or t["state"] != "open":
+        abort(404)
+    line = t["title"]
+    nothing = {"changed": False, "suggestion": None, "said": "", "flashes": []}
+    if len(line) > 500 or TITLE_MARK.search(line):
+        return nothing
+    read = understand(line)  # asked outside any transaction: it can take seconds
+    if not read:
+        return nothing
+    fields, suggestion = {}, None
+    with db.transaction(c):
+        t = db.get_task(c, id)
+        if not t or t["state"] != "open" or t["title"] != line:  # closed or retitled meanwhile
+            return nothing
+        if "due_date" in read:
+            fields["due_date"] = read["due_date"]
+        if "recur" in read:
+            fields["recur"] = read["recur"]
+            if not (t["due_date"] or fields.get("due_date")):
+                fields["due_date"] = today().isoformat()  # as an add form does: a repeat needs a date
+        if "remind_at" in read:
+            fields["remind_at"] = db.iso(dates.parse_when(read["remind_at"], local_now()).astimezone())
+        if "category" in read:
+            fields["category"] = read["category"]
+        # Typed into the title: wins over the line's own boxes (task_fields_from_form()), so a due date, repeat or
+        # reminder read replaces the task's. A category is one box, not a reading: another one there keeps it as typed.
+        if t["category"] and "category" in fields and t["category"].lower() != fields["category"].lower() \
+                or "recur" in fields and t["step"] in ("waiting", "someday"):
+            return nothing
+        mine = (t["contexts"] or "").split()
+        more = [n for n in read.get("contexts", ()) if n not in mine]
+        if fields or more:
+            db.update_task(c, id, today=today(), title=read["title"], **fields)
+            if more:
+                db.set_task_contexts(c, id, [*mine, *more])
+            after = db.get_task(c, id)
+            on_calendar(t, after)
+            t = after
+        if "project_id" in read:
+            if read["project_id"] == "h0":
+                to, place = {"next": ("h0", "Next"), "waiting": ("waiting", "Waiting"), "someday": ("someday", "Someday")}[read["step"]]
+                there = not t["inbox"] and not t["project_id"] and t["step"] == read["step"]
+            else:
+                to, place = read["project_id"], db.get_project(c, int(read["project_id"]))["title"]
+                there = t["project_id"] == int(to)
+            if not there:
+                suggestion = {"to": to, "place": place}
+    parts = [t["label"]]
+    if t["due_date"]:
+        parts.append(f"due {t['due_date']}")
+    if t["recur"]:
+        parts.append(f"↻ {t['recur']}")
+    if t["remind_at"]:
+        parts.append(f"reminder {local_minute(t['remind_at'], WHEN)}")
+    parts += [f"@{name}" for name in (t["contexts"] or "").split()]
+    return {"changed": bool(fields or more), "suggestion": suggestion, "said": " · ".join(parts),
+            "flashes": get_flashed_messages()}
 
 
 # --- inbox -----------------------------------------------------------------

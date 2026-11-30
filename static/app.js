@@ -64,6 +64,7 @@ async function fileTasks(url, rows, data) {
   if (reload) form.set('reload', '1');
   const r = await post(url, form);
   if (!r) return;
+  rows.forEach(li => keepSuggested(li.dataset.id));  // filed: smart add's suggestion is spent
   if (reload) return keepPeeks(), location.reload();  // the Projects tab's fold-outs stay open
   const bands = bandsOf(rows);
   rows.forEach(li => li.remove());
@@ -71,10 +72,41 @@ async function fileTasks(url, rows, data) {
   refreshNav();
   if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}  // saved: only a message is lost
 }
+// A suggestion on a task row, beside its title: "→ Kitchen @errands" (why, as its tooltip), which one click accepts,
+// filing the row as a drop there does, with those contexts, and × which turns it down. Nothing moves until a click.
+// Two things suggest: the Inbox's Suggest button (below; a reload drops what wasn't taken), and smart add (further
+// down), whose suggestions are kept for this tab (sessionStorage) until taken, turned down, or the row is filed
+// another way (fileTasks(): a drag or the File to menu; a nav tab) or ticked off.
+const SUGGESTED = 'gtd-suggested';  // smart add's: {task id: {to, place}}
+const suggested = () => { try { return JSON.parse(sessionStorage.getItem(SUGGESTED)) || {}; } catch { return {}; } };
+function keepSuggested(id, s) {
+  const all = suggested();
+  if (s) all[id] = s; else delete all[id];
+  try { sessionStorage.setItem(SUGGESTED, JSON.stringify(all)); } catch {}
+}
+function suggest(name, s) {
+  const box = Object.assign(document.createElement('span'), {className: 'suggested'});
+  if (s.to) {
+    const chip = Object.assign(document.createElement('button'), {type: 'button', className: 'suggestion', title: s.reason || '',
+      textContent: `→ ${s.place}` + (s.contexts || []).map(c => ` @${c}`).join('')});
+    Object.assign(chip.dataset, {to: s.to, contexts: (s.contexts || []).join(' ')});
+    box.append(chip);
+  }
+  if (s.duplicate) box.append(' ', Object.assign(document.createElement('a'), {className: 'suggestion', title: s.reason || '',
+    href: `/tasks/${s.duplicate.id}`, textContent: `= ${s.duplicate.title}`}));
+  box.append(Object.assign(document.createElement('button'), {type: 'button', className: 'icon unsuggest', title: 'No',
+    ariaLabel: 'Turn the suggestion down', textContent: '×'}));
+  name.append(' ', box);
+}
+// Smart add's suggestions still open, on every open row of theirs the page shows (once each); a closed task's row
+// (Done's, `.check`) offers none.
+function showSuggested() {
+  for (const [id, s] of Object.entries(suggested()))
+    document.querySelectorAll(`li.task[data-id="${id}"]:not(:has(> .check)) .name`).forEach(name => { if (!name.querySelector('.suggested')) suggest(name, s); });
+}
+showSuggested();
 // The Inbox's Suggest button (inbox.html, with an API key only): asks /inbox/suggest where each inbox item might go
-// and shows the answer beside its title: "→ Kitchen @errands" (why, as its tooltip), which one click accepts, filing
-// the row as a drop there does, with those contexts; "= lay tiles" for an open task that looks like the same one,
-// which opens it. Nothing moves until a click; a reload drops what wasn't taken.
+// and shows the answers; "= lay tiles" is an open task that looks like the same one, which a click opens.
 document.querySelector('button.suggest-filing')?.addEventListener('click', async e => {
   const button = e.currentTarget;
   button.disabled = true;
@@ -84,26 +116,23 @@ document.querySelector('button.suggest-filing')?.addEventListener('click', async
     if (r.ok) found = (await r.json()).suggestions;
   } catch {}  // offline: none
   button.disabled = false;
-  document.querySelectorAll('main li.task .suggestion').forEach(s => s.remove());
+  document.querySelectorAll('main li.task .suggested').forEach(s => { keepSuggested(s.closest('li.task').dataset.id); s.remove(); });
   let shown = 0;
   for (const s of found) {
     const name = document.querySelector(`main li.task[data-id="${s.id}"] .name`);
     if (!name) continue;  // filed or done since
     shown++;
-    if (s.to) {
-      const chip = Object.assign(document.createElement('button'), {type: 'button', className: 'suggestion', title: s.reason,
-        textContent: `→ ${s.place}` + s.contexts.map(c => ` @${c}`).join('')});
-      Object.assign(chip.dataset, {to: s.to, contexts: s.contexts.join(' ')});
-      name.append(' ', chip);
-    }
-    if (s.duplicate) name.append(' ', Object.assign(document.createElement('a'), {className: 'suggestion', title: s.reason,
-      href: `/tasks/${s.duplicate.id}`, textContent: `= ${s.duplicate.title}`}));
+    suggest(name, s);
   }
   if (!shown) toast(['No suggestions.']);
 });
 document.addEventListener('click', e => {
-  const chip = e.target.closest?.('button.suggestion');
-  if (chip) fileTasks('/tasks/move', [chip.closest('li.task')], {project_id: chip.dataset.to, contexts: chip.dataset.contexts});
+  const chip = e.target.closest?.('button.suggestion'), no = e.target.closest?.('button.unsuggest');
+  const li = (chip || no)?.closest('li.task');
+  if (!li) return;
+  keepSuggested(li.dataset.id);
+  if (no) return document.querySelectorAll(`li.task[data-id="${li.dataset.id}"] .suggested`).forEach(s => s.remove());
+  fileTasks('/tasks/move', [li], {project_id: chip.dataset.to, contexts: chip.dataset.contexts});
 });
 // A task row's → (file_to_button() in _task.html) opens the File to menu under it: the drop panel's places
 // (file_menu(), fetched once per page from /tasks/file-to, again after refreshProjects()), its own place marked and
@@ -315,73 +344,48 @@ function capture() {
   dialog.querySelector('input[name=title]').select();  // the title first: Shift+Tab goes back to the category box
 }
 document.querySelector('.add-inbox')?.addEventListener('click', capture);
-// Smart add (body[data-ai]: the server has an API key). A task add form's first Enter asks /capture/understand how
-// its title reads in plain words ("pay rent on the 1st every month") and puts the answer in the form's own boxes, as
-// title marks would be: the form stays, showing how it was read, and the next Enter adds it. A title with nothing
-// to read out, or no answer, is added at once, as typed. Asked once per title: emptying it (or the form) asks again.
-if ('ai' in document.body.dataset) {
-  document.addEventListener('submit', async e => {
-    const f = e.target, title = f.elements?.title;
-    if (!f.matches?.('form[action$="/capture"]') || e.submitter?.formMethod === 'dialog' || 'understood' in f.dataset
-        || !title?.value.trim()) return;
-    e.preventDefault();
-    e.stopImmediatePropagation();  // before any other submit handler: they run on the Enter that adds
-    if (title.readOnly) return;  // asked already, not answered yet
-    title.readOnly = true;
-    f.classList.add('understanding');
-    let read = {};
+// Smart add (with an API key only). A task is added at once, as typed; then /tasks/<id>/read reads its title in
+// plain words ("pay rent on the 1st every month") and sets what it says on the task: dates, repeat, reminder,
+// category, contexts. Its row is then redrawn in place from the page as it now is (nothing else on the page
+// changes: a line being typed stays), or taken away if the page no longer lists it (a Next task that got a date),
+// with a word on where it went. Where the title says the task goes is only suggested, on its row (suggest()).
+// Asked for the tasks the page names (body[data-read]: added by a form that reloaded it) and by the forms that
+// add in the background (the capture dialog, the popup). keepalive: the answer is set even if the page is left.
+// On the calendar's grid (month and weeks), where a task is an `a.ev` in its day, not a row, the grid's days are
+// redrawn from the fresh page instead (the table itself stays, and with it the listeners calendar.html binds to it),
+// since the task may have moved to another day; the grid is the calendar's own view of it, so no "Read: …" toast.
+async function readTask(id) {
+  const grid = document.querySelector('table.cal > tbody[data-filtered]');
+  const rows = () => document.querySelectorAll(`li.task[data-id="${id}"], table.cal a.ev[data-id="${id}"]`);
+  rows().forEach(li => li.classList.add('reading'));
+  let read = null;
+  try {
+    const r = await fetch(`/tasks/${id}/read`, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, keepalive: true});
+    if (r.ok) read = await r.json();
+  } catch {}  // offline: it stays as typed
+  let shown = rows().length > 0;
+  if (read?.changed && (shown || grid)) {
     try {
-      const r = await fetch('/capture/understand', {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams({title: title.value})});
-      if (r.ok) read = await r.json();
-    } catch {}  // offline: added as typed
-    title.readOnly = false;
-    f.classList.remove('understanding');
-    f.dataset.understood = '';
-    const asTyped = () => e.submitter ? f.requestSubmit(e.submitter) : f.requestSubmit();
-    if (!read.title) return asTyped();
-    // Nothing typed is lost: the title changes only once every field read can be set here (its box there, on and
-    // offering the value); else the line is added as typed. File to and Step go first, since they turn Repeats on
-    // or off (fitStep()); if what's after them can't be set, they go back to what they were.
-    const can = (name, value) => {
-      const el = f.elements[name];
-      return !!el && !el.disabled && (!el.options || [...el.options].some(o => o.value === value && !o.disabled));
-    };
-    const set = (name, value, event) => {
-      const el = f.elements[name];
-      el.value = value;
-      el.dispatchEvent(new Event(event, {bubbles: true}));
-    };
-    const cat = f.elements.category, boxes = [...f.querySelectorAll('input[name=context]')];
-    if (read.category != null && !(can('category', read.category)
-        && (!cat.value.trim() || cat.value.trim().toLowerCase() === read.category.toLowerCase()))
-        || read.contexts?.some(name => !boxes.some(b => b.value === name && !b.disabled))) return asTyped();
-    const to = f.elements.project_id, step = f.elements.step;
-    const was = {to: to?.value, kind: to?.dataset.kind, step: step?.value};
-    const undo = () => {
-      if (to) {
-        to.value = was.to;
-        if (was.kind === undefined) delete to.dataset.kind; else to.dataset.kind = was.kind;
+      const fresh = new DOMParser().parseFromString(await (await fetch(location.href)).text(), 'text/html');
+      if (grid) {
+        const days = fresh.querySelector('table.cal > tbody[data-filtered]');
+        if (days) grid.innerHTML = days.innerHTML;
+      } else {
+        const now = [...fresh.querySelectorAll(`li.task[data-id="${id}"]`)], bands = bandsOf(rows());
+        rows().forEach((li, i) => now[i] ? li.replaceWith(document.importNode(now[i], true)) : li.remove());
+        recount(bands);
+        shown = now.length > 0;
       }
-      if (step) step.value = was.step;
-      fitStep(f);
-      return asTyped();
-    };
-    for (const name of ['project_id', 'step']) {
-      if (read[name] == null) continue;
-      if (!can(name, read[name])) return undo();
-      set(name, read[name], 'change');  // fitStep() follows: its steps, Repeats on or off
-    }
-    const dated = ['due_date', 'recur', 'remind_at'].filter(name => read[name] != null);
-    if (dated.some(name => !can(name, read[name]))) return undo();
-    title.value = read.title;
-    if (read.category != null) cat.value = read.category;
-    for (const name of dated) set(name, read[name], 'input');  // their previews follow
-    for (const box of boxes) if (read.contexts?.includes(box.value)) box.checked = true;
-    title.focus();
-  }, true);
-  document.addEventListener('reset', e => { delete e.target.dataset.understood; });
-  document.addEventListener('input', e => { if (e.target.name === 'title' && !e.target.value) delete e.target.form?.dataset.understood; });
+    } catch {}  // only the row is stale
+    refreshNav();
+  }
+  rows().forEach(li => li.classList.remove('reading'));
+  if (read?.suggestion) keepSuggested(id, read.suggestion);
+  showSuggested();
+  const say = [...(read?.changed && !shown && !grid ? [`Read: ${read.said}`] : []), ...(read?.flashes || [])];
+  if (say.length) toast(say);
 }
+(document.body.dataset.read || '').split(' ').filter(Boolean).forEach(readTask);
 document.querySelector('.capture-dialog form')?.addEventListener('submit', async e => {
   if (e.submitter?.formMethod === 'dialog') return;  // Cancel
   e.preventDefault();
@@ -391,7 +395,9 @@ document.querySelector('.capture-dialog form')?.addEventListener('submit', async
     if (!r.ok) throw r.status;
     f.reset();
     f.closest('dialog').close();
-    toast((await r.json()).flashes);
+    const {flashes, read} = await r.json();
+    toast(flashes);
+    if (read) readTask(read);
   } catch { return location.reload(); }
   refreshNav();
 });
@@ -412,8 +418,9 @@ document.querySelector('.capture-dialog form')?.addEventListener('submit', async
     try {
       const r = await fetch(f.action, {method: 'POST', headers: {'X-Requested-With': 'fetch'}, body: new URLSearchParams(new FormData(f))});
       if (!r.ok) throw r.status;
-      const {flashes, warned} = await r.json();
+      const {flashes, warned, read} = await r.json();
       toast(flashes);
+      if (read) readTask(read);  // set even once the window has closed (keepalive)
       if (!warned) window.close();  // else it stays, or the warning would go with it
     } catch { return location.reload(); }
     f.reset();
@@ -1068,6 +1075,7 @@ function draggedTasks(li) {
     if (!inPlace) form.set('reload', '1');
     const r = await post(`/tasks/to/${tab}`, form);
     if (!r) return;
+    rows.forEach(li => keepSuggested(li.dataset.id));  // filed (or done): smart add's suggestion is spent
     if (!inPlace) return keepPeeks(), location.reload();
     const bands = bandsOf(rows);
     rows.forEach(li => li.remove());
@@ -1133,6 +1141,8 @@ document.addEventListener('submit', async e => {
   e.preventDefault();
   if (!await post(f.action)) return;
   const li = f.closest('li');
+  keepSuggested(li.dataset.id);  // done: smart add's suggestion is spent
+  li.querySelectorAll('.suggested').forEach(s => s.remove());
   li.classList.add('gone');
   li.draggable = false;
   f.replaceWith(Object.assign(document.createElement('span'), {className: 'check', title: 'Done', textContent: '✓'}));

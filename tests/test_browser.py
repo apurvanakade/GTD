@@ -137,73 +137,113 @@ def test_done_then_project_opens_the_project_to_pick_next(page, live, conn):
     assert db.get_task(conn, 2)["state"] == "done"
 
 
-def test_smart_add_fills_the_form_and_waits_for_a_second_enter(page, live, conn, fake_ai):
+def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     read = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
     fake_ai.answer = read | {"title": "pay rent", "due": "2026-11-01", "recur": "monthly", "project": "Kitchen",
                              "contexts": ["errands"], "category": "Home"}
+    answer, ask = threading.Event(), fake_ai.create
+    fake_ai.create = lambda **kw: answer.wait(20) and ask(**kw)  # Claude takes its time
     page.goto(live + "/inbox")
     title = page.locator("main form.capture input[name=title]")
     title.fill("pay rent on the 1st every month")
     title.press("Enter")
-    page.wait_for_function("document.querySelector('main form.capture input[name=title]').value === 'pay rent'")
-    form = page.locator("main form.capture")
-    assert [form.locator(f"[name={n}]").input_value() for n in ("category", "due_date", "recur", "project_id", "step")] \
-        == ["Home", "2026-11-01", "monthly", "1", "later"]  # into a project: a later step, next stays a choice
-    assert form.locator("input[name=context][value=errands]").is_checked()
-    page.wait_for_selector("main form.capture .hint.when[data-parse=due] >> text=Sun Nov 1")  # its preview follows
-    assert title.evaluate("el => el === document.activeElement") and len(fake_ai.calls) == 1
-    assert not any(t["title"].startswith("pay rent") for t in db.tasks_with_step(conn, "later"))  # not added yet
-    form.locator("input[name=due_date]").fill("nov 2")  # what was read can be corrected
+    row = page.locator("main li.task", has_text="pay rent")
+    page.wait_for_selector("main li.task.reading >> text=pay rent on the 1st every month")  # added at once, as typed
+    assert db.inbox_tasks(conn)[0]["title"] == "pay rent on the 1st every month"
+    title.fill("the next one")  # the line is free meanwhile
+    page.evaluate("window.mark = 1")
+    answer.set()
+    row.locator("button.suggestion", has_text="→ Kitchen").wait_for()  # where it goes is only suggested
+    assert "Home: pay rent" in row.inner_text() and "on the 1st" not in row.inner_text()
+    assert not row.evaluate("li => li.classList.contains('reading')")
+    t = db.inbox_tasks(conn)[0]
+    assert (t["label"], t["due_date"], t["recur"], t["contexts"], t["project_id"]) == ("Home: pay rent", "2026-11-01", "monthly", "errands", None)
+    assert page.evaluate("window.mark") == 1 and title.input_value() == "the next one"  # only the row was redrawn
+    assert len(fake_ai.calls) == 1
+    page.reload()  # the suggestion is kept until taken or turned down; the task isn't read again
+    row.locator("button.suggestion").wait_for()
+    row.locator("button.unsuggest").click()
+    assert not row.locator(".suggested").count()
+    page.reload()
+    row.wait_for()
+    assert not row.locator(".suggested").count() and len(fake_ai.calls) == 1
+    # Taken with a click: filed there, as a drop would.
+    fake_ai.answer = read | {"title": "book flights", "project": "Kitchen"}
+    title.fill("book flights for the kitchen")
     title.press("Enter")
-    page.wait_for_selector(".flashes >> text=Added to Kitchen: Home: pay rent")
-    t = next(t for t in db.project_tasks(conn, 1) if t["title"] == "pay rent")
-    assert (t["due_date"], t["recur"], t["contexts"], t["step"]) == ("2026-11-02", "monthly", "errands", "later")
-    assert len(fake_ai.calls) == 1  # asked once
-    # Nothing to read out, or no answer: added at once, as typed. The capture dialog too.
+    row = page.locator("main li.task", has_text="book flights for the kitchen")  # only a place read: as typed
+    row.locator("button.suggestion").click()
+    row.wait_for(state="detached")
+    assert any(t["title"] == "book flights for the kitchen" and t["step"] == "later" for t in db.project_tasks(conn, 1))
+    # Filed another way (the File to menu) or ticked off, its suggestion is spent; a closed task's row offers none.
+    kept = "Object.keys(JSON.parse(sessionStorage.getItem('gtd-suggested')) || {})"
+    fake_ai.answer = read | {"title": "x", "project": "Kitchen"}
+    ids = []
+    for line in ("paint the shed for the kitchen", "sweep the porch for the kitchen"):
+        title.fill(line)
+        title.press("Enter")
+        row = page.locator("main li.task", has_text=line)
+        row.locator("button.suggestion").wait_for()
+        ids.append(row.get_attribute("data-id"))
+    row = page.locator(f"main li.task[data-id='{ids[0]}']")
+    row.hover()
+    row.locator("button.file-to").click()
+    page.locator(".file-menu .file-target[data-project='someday']").click()
+    row.wait_for(state="detached")
+    row = page.locator(f"main li.task[data-id='{ids[1]}']")
+    row.locator("form.done button").click()
+    row.locator(".check").wait_for()
+    assert not row.locator(".suggested").count() and not set(ids) & set(page.evaluate(kept))
+    page.evaluate(f"sessionStorage.setItem('gtd-suggested', JSON.stringify({{{ids[1]}: {{to: '1', place: 'Kitchen'}}}}))")
+    page.goto(live + "/done")
+    page.locator(f"main li.task[data-id='{ids[1]}']").wait_for()
+    assert not page.locator(f"main li.task[data-id='{ids[1]}'] .suggested").count()
+    page.goto(live + "/inbox")
+    # Nothing to read out, or no answer: it stays as typed.
     fake_ai.answer = read | {"title": "call mum"}
-    title = page.locator("main form.capture input[name=title]")
     title.fill("call mum")
     title.press("Enter")
-    page.wait_for_selector("li.task >> text=call mum")
-    # A field the form can't take: added at once, as typed. A category already in its box is one.
-    fake_ai.answer = read | {"title": "grade hw", "category": "Discrete Math"}
-    title.click()  # the idle line's category box is folded: Shift+Tab from the title opens it
-    page.keyboard.press("Shift+Tab")
-    page.keyboard.type("Home")
-    title.fill("grade hw for Discrete Math")
-    title.press("Enter")
-    page.wait_for_selector("li.task >> text=Home: grade hw for Discrete Math")
-    # The Repeats box as File to and Step leave it: on Someday's line (H0 someday, Repeats off) a project makes it
-    # a later step, so the repeat is set; on Waiting's (H0 waiting) a project keeps it waiting, Repeats stays off,
-    # and the form goes back to H0 waiting and adds the line as typed.
-    fake_ai.answer = read | {"title": "water plants", "recur": "weekly", "project": "Kitchen"}
-    page.goto(live + "/someday")
-    title.fill("water plants every week in the kitchen")
-    title.press("Enter")
-    page.wait_for_function("document.querySelector('main form.capture input[name=title]').value === 'water plants'")
-    assert [form.locator(f"[name={n}]").input_value() for n in ("project_id", "step", "recur")] == ["1", "later", "weekly"]
-    assert form.locator("[name=recur]").is_enabled()
-    page.goto(live + "/waiting")
-    title.fill("water plants every week in the kitchen")
-    title.press("Enter")
-    page.wait_for_selector("li.task >> text=water plants every week in the kitchen")
-    t = next(t for t in db.tasks_with_step(conn, "waiting") if t["title"].startswith("water plants"))
-    assert (t["title"], t["project_id"], t["recur"]) == ("water plants every week in the kitchen", None, None)
+    page.wait_for_selector("main li.task:not(.reading) >> text=call mum")
     fake_ai.error = TimeoutError("slow")
+    title.fill("ring the bank on friday")
+    title.press("Enter")
+    page.wait_for_selector("main li.task:not(.reading) >> text=ring the bank on friday")
+    # A next action that gets a date leaves Next for the calendar: its row goes, with a word on where.
+    fake_ai.error, fake_ai.answer = None, read | {"title": "ring the bank", "due": "2026-10-23"}
+    page.goto(live + "/next")
+    title.fill("ring the bank on friday")
+    title.press("Enter")
+    page.wait_for_selector(".flashes >> text=Dated, so it's on the calendar, not Next: Fri Oct 23.")
+    assert not page.locator("main li.task", has_text="ring the bank").count()
+    # The capture dialog adds in the background, on a page that doesn't list the task: a word on how it was read.
+    fake_ai.answer = read | {"title": "ring Sam", "due": "2026-10-23", "list": "waiting"}
     page.goto(live + "/projects")
     page.click(".add-inbox")
-    page.fill(".capture-dialog input[name=title]", "ring the bank on friday")
+    page.fill(".capture-dialog input[name=title]", "waiting for Sam to ring by friday")
     page.keyboard.press("Enter")
-    page.wait_for_selector(".flashes >> text=Added to the inbox: ring the bank on friday")
-    fake_ai.error, fake_ai.answer = None, read | {"title": "ring Sam", "list": "waiting"}
-    page.click(".add-inbox")
-    page.fill(".capture-dialog input[name=title]", "waiting for Sam to ring")
-    page.keyboard.press("Enter")
-    page.wait_for_function("document.querySelector('.capture-dialog input[name=title]').value === 'ring Sam'")
-    assert page.locator(".capture-dialog [name=project_id]").input_value() == "h0"
-    assert page.locator(".capture-dialog [name=step]").input_value() == "waiting"
-    page.keyboard.press("Enter")
-    page.wait_for_selector(".flashes >> text=Added to Waiting: ring Sam")
+    page.wait_for_selector(".flashes >> text=Read: ring Sam · due 2026-10-23")
+    assert db.inbox_tasks(conn)[0]["title"] == "ring Sam"
+    page.goto(live + "/inbox")  # its suggestion waits on its row
+    page.locator("main li.task", has_text="ring Sam").locator("button.suggestion", has_text="→ Waiting").click()
+    page.locator("main li.task", has_text="ring Sam").wait_for(state="detached")
+    assert any(t["title"] == "ring Sam" for t in db.tasks_with_step(conn, "waiting"))
+
+
+def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
+    """The calendar's line always posts a Due (today); a date read from the title wins, and the grid follows."""
+    fake_ai.answer = {"title": "dentist", "category": "", "due": "2026-10-23", "recur": "", "remind": "", "project": "",
+                      "contexts": [], "list": ""}
+    page.goto(live + "/calendar?m=2026-10")
+    title = page.locator("main form.add input[name=title]")
+    title.fill("dentist friday")
+    title.press("Enter")
+    page.wait_for_selector("td[data-date='2026-10-23'] a.ev >> text=dentist")
+    assert not page.locator("table.cal a.ev", has_text="dentist friday").count()
+    assert not page.locator(".flashes", has_text="Read:").count()
+    t = next(t for t in db.open_tasks(conn) if t["title"] == "dentist")
+    assert t["due_date"] == "2026-10-23"
+    page.click("td[data-date='2026-10-20'] button.day")  # the table's own listeners still work
+    assert page.locator(".day-dialog").evaluate("d => d.open")
 
 
 def test_inbox_suggestions_are_taken_with_a_click(page, live, conn, fake_ai):
