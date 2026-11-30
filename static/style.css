@@ -395,6 +395,16 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 @keyframes fade-out { to { opacity: 0; visibility: hidden; } }
 /* toast()'s: a popover in the top layer, above any open dialog; undo the popover's own box. */
 .flashes[popover] { right: auto; bottom: auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; color: var(--fg); }
+.flashes:has(a):hover { animation-play-state: paused; }  /* one with links stays while pointed at (app.js) */
+
+/* While Claude is asked (app.js asking()): a small ✻ turning in the window's top-left corner, a manual popover above any overlay. */
+.asking[popover] {
+  inset: 8px auto auto 10px; margin: 0; padding: 0; border: 0; background: none; overflow: visible;
+  color: var(--accent); font-size: 18px; line-height: 1; pointer-events: none;  /* a glyph, not text: off the type scale */
+  animation: asking 2.4s linear infinite;
+}
+@keyframes asking { to { rotate: 1turn; } }
+@media (prefers-reduced-motion: reduce) { .asking[popover] { animation: pulse 1.6s ease-in-out infinite; } }
 
 .empty, .hint { color: var(--muted); }
 /* An action list with nothing left in it: one big faint ✓ instead of a sentence (kept for screen readers). */
