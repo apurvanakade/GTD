@@ -433,9 +433,11 @@ repeats needs its first date in due when the line gives one.
 - remind: when to send a reminder, as YYYY-MM-DD HH:MM in 24-hour local time, in the future. Only when the line \
 asks to be reminded, pinged or alerted; the time something is due is not a reminder.
 - project: one name from Projects, copied exactly, only when the line names that project.
-- contexts: names from Contexts, copied exactly, that the line itself names as where or with what it is done ("at \
-home", "@home"). Never infer one from the kind of task: "water the plants" names no context.
-- category: one name from Categories, copied exactly, only when the line names it as what the task belongs to.
+- contexts: names from Contexts, copied exactly, that the line names as where or with what it is done ("at home", \
+"@home"), or that the task clearly belongs to though the line doesn't name it. A context or category only labels the \
+task and moves it nowhere, so set one whenever it clearly fits; leave it out when you would be guessing.
+- category: one name from Categories, copied exactly, that the line names or the task clearly belongs to ("grade the \
+induction quiz" under a math course). Only words that name it leave the title.
 - list: "waiting" when the task is something awaited from someone else ("waiting for Sam's reply"), "someday" when \
 the line calls it a someday or maybe idea, "next" only when the line itself calls it a next action. Never guess \
 "next"."""
