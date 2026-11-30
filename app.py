@@ -500,7 +500,8 @@ def task_read(id):
     title in plain words (understand()) and sets what it says on the task: its due date, repeat, reminder, category
     and contexts, the title losing those words. Where it says the task goes (a project, Next, Waiting, Someday) is
     never acted on: it is answered as a `suggestion` {to, place} (`to` a target of task_move()) for the row to offer.
-    Answers {changed, suggestion, said, flashes}: `said` is the task as it now reads, for a page not showing it.
+    Answers {changed, suggestion, said, flashes}: `said` is what it did, as parts {text, href?} (read_said()), toasted
+    whenever the task changed, on any page (the calendar's grid too), and for a suggestion alone where no row shows it.
     Nothing typed is lost: all it read is set or none of it is. A due date, repeat or reminder read replaces the
     task's own, as a title mark wins over its box; a category the task has otherwise, a repeat on a waiting or someday
     task, or a title edited since leaves the task as it is. The title keeps the words naming a place (UNDERSTAND), and
@@ -555,11 +556,11 @@ def task_read(id):
             if not there:
                 suggestion = {"to": to, "place": place}
     return {"changed": bool(fields or more), "suggestion": suggestion,
-            "said": read_said(c, t, suggestion) if fields or more or suggestion else [],
+            "said": read_said(t, suggestion) if fields or more or suggestion else [],
             "flashes": get_flashed_messages()}
 
 
-def read_said(c, t, suggestion):
+def read_said(t, suggestion):
     """What smart add did, for its toast: parts {text, href?} (static/app.js toast()), the task and the projects it
     names linked, so a click opens their overlays: Read: Bills: pay rent · due Tue Dec 1 · ↻ monthly · in Home · → Kitchen?"""
     parts = [{"text": "Read: "}, {"text": t["label"], "href": url_for("task_view", id=t["id"])}]
