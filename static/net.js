@@ -37,8 +37,8 @@ export function post(url, body) {
   return p;
 }
 // A background save that made a project (X-Projects-Changed, set by gtd/core.py) leaves every project list on the page
-// stale: the dropdowns (project_select()) and the drop panel (project_targets()), each marked data-projects with
-// its kind, and the File to menu (file_menu(), filemenu.js). Redraw the marked ones from a fresh copy of the page, in place
+// stale: the dropdowns (project_select()) and the drop panel (places('panel')), each marked data-projects with
+// its kind, and the File to menu (places('menu'), filemenu.js). Redraw the marked ones from a fresh copy of the page, in place
 // (scripts keep their references), each select keeping its pick; drop the menu's cached copy, so its next opening
 // fetches it again.
 function projectsSaved(r) { if (r.headers.has('X-Projects-Changed')) refreshProjects(); }

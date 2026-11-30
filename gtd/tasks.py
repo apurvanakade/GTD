@@ -148,7 +148,7 @@ def file_task(c, t, project_id, step=None):
 
 @app.get("/tasks/file-to")
 def file_to():
-    """The File to menu a task row's → opens (file_menu() in _task.html, static/filemenu.js): the drop panel's places, filed
+    """The File to menu a task row's → opens (places('menu') in _task.html, static/filemenu.js): the drop panel's places, filed
     to through task_move()."""
     return render_template("file_menu.html")
 
