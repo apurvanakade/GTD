@@ -26,12 +26,20 @@ LAST_YEAR = 3000  # later reads as a typo, and leaves a repeat room to step forw
 
 
 def _dated(month, day, year, today):
-    """That date, or None if there's no such day. No year means the next one: "jan 5" in October is next January."""
-    try:
-        d = date(year or today.year, month, day)
-        return date(today.year + 1, month, day) if not year and d < today else d
-    except ValueError:
-        return None
+    """That date, or None if there's no such day. No year means the next one: "jan 5" in October is next January,
+    "feb 29" the next leap year's."""
+    if year:
+        try:
+            return date(year, month, day)
+        except ValueError:
+            return None
+    for y in range(today.year, today.year + 5):
+        try:
+            if (d := date(y, month, day)) >= today:
+                return d
+        except ValueError:
+            pass
+    return None
 
 
 def parse(text, today):
@@ -108,13 +116,21 @@ def parse_when(text, now):
     return when if when and when.year <= LAST_YEAR else None
 
 
+def _later(now, delta):
+    """Naive local `now` plus `delta` of real time, as naive local time: across a clock change the wall clock moves
+    by more or less. `fold` marks the second of a repeated hour, so astimezone() reads it right."""
+    at = now.astimezone() + delta
+    local = at.astimezone().replace(tzinfo=None)
+    return local if local.astimezone() == at else local.replace(fold=1)
+
+
 def _parse_when(text, now):
     s = " ".join(re.sub(r"(\d)t(\d)", r"\1 \2", (text or "").lower()).split())  # ISO "2026-10-30T09:00"
     if not s:
         return None
     m = IN_TIME.match(s)
     if m:
-        return now + timedelta(minutes=int(m.group(1)) * (60 if m.group(2) in ("hour", "hr") else 1))
+        return _later(now, timedelta(minutes=int(m.group(1)) * (60 if m.group(2) in ("hour", "hr") else 1)))
     m = TIME_LAST.search(s) or TIME_FIRST.match(s)
     if not m:
         day = parse(s, now.date())

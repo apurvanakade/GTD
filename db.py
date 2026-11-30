@@ -171,6 +171,13 @@ CREATE TABLE IF NOT EXISTS task_categories (
   task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
   name TEXT NOT NULL COLLATE NOCASE
 );
+-- A repeat's completion and the next instance it made, so revive_task() takes back exactly that one. Completions from
+-- before this table have no row (revive_task() guesses them). next_id has no foreign key: a deleted next instance
+-- leaves the row, and revive_task() finds it gone.
+CREATE TABLE IF NOT EXISTS repeat_spawns (
+  done_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  next_id INTEGER NOT NULL
+);
 CREATE UNIQUE INDEX IF NOT EXISTS time_entries_one_running ON time_entries((end_time IS NULL)) WHERE end_time IS NULL;
 """
 # Stored in the file's user_version once SCHEMA has run on it, so a connection skips it until SCHEMA changes.
@@ -210,7 +217,11 @@ MAYBE = "t.state = 'open' AND t.step = 'someday'"
 OPEN_PROJECT = "t.project_id IN (SELECT id FROM projects WHERE state = 'open')"
 NEXT = f"t.state = 'open' AND t.step = 'next' AND (t.ground OR {OPEN_PROJECT})"
 NEXT_LIST = f"{NEXT} AND t.due_date IS NULL"
-AGENDA = "t.state = 'open' AND t.due_date <= ?"  # the Agenda and the Calendar's nav dot: due today or overdue
+# A dated task that counts as due: open, wherever it is (inbox, any step, an open project), except a someday task, whose
+# date is its tickler (TICKLED: back in the Inbox on the day, not due). The Agenda, the Calendar's nav dot, overdue()
+# and the review's "ahead" all use it.
+DUE = f"t.state = 'open' AND t.due_date IS NOT NULL AND coalesce(t.step, '') != 'someday' AND (t.project_id IS NULL OR {OPEN_PROJECT})"
+AGENDA = f"{DUE} AND t.due_date <= ?"  # the Agenda and the Calendar's nav dot: due today or overdue
 STEP_ORDER = """CASE WHEN t.step = 'next' THEN 0 WHEN t.step = 'waiting' THEN 1 WHEN t.step = 'later' THEN 2
   WHEN t.step = 'someday' THEN 3 ELSE 4 END"""
 
@@ -226,14 +237,36 @@ def connect(path=None):
     c.execute("PRAGMA busy_timeout = 5000")  # gunicorn threads share the file; wait for a lock instead of failing
     c.execute("PRAGMA journal_mode = WAL")
     if c.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+        _check_columns(c)
         c.executescript(SCHEMA)
         c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return c
 
 
+def _check_columns(c):
+    """SCHEMA only creates missing tables: an existing table missing a column it now has would fail in SCHEMA's
+    indexes or later, on some query. Fail first instead, naming the columns (a schema change SCHEMA can't make is run
+    by hand)."""
+    want = sqlite3.connect(":memory:")
+    want.executescript(SCHEMA)
+    missing = []
+    for (table,) in want.execute("SELECT name FROM sqlite_master WHERE type = 'table'"):
+        have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+        if have:  # an existing table; SCHEMA makes a missing one
+            missing += [f"{table}.{r[1]}" for r in want.execute(f"PRAGMA table_info({table})") if r[1] not in have]
+    want.close()
+    if missing:
+        c.close()
+        raise RuntimeError(f"the database lacks columns the code needs: {', '.join(missing)}")
+
+
 @contextmanager
 def transaction(c):
-    """Everything inside commits together or not at all. Nests: only the outermost one commits."""
+    """Everything inside commits together or not at all. Nests: only the outermost one commits. The outermost one
+    takes the write lock at once (BEGIN IMMEDIATE), so what it reads before its first write can't change under it
+    (sqlite3 would begin only at the first write)."""
+    if not c.depth and not c.in_transaction:
+        c.execute("BEGIN IMMEDIATE")
     c.depth += 1
     try:
         yield
@@ -298,19 +331,24 @@ def add_task(c, title, today=None, contexts=(), category=None, **fields):
 
 @atomic
 def update_task(c, id, today=None, **fields):
-    """`today` is for _fit_step(). A `category` given is set_task_category()'s (None or blank clears it)."""
+    """`today` is for _fit_step(). A `category` given is set_task_category()'s (None or blank clears it). A task
+    leaving H0 loses its area (only an H0 task has one), as in send_to_inbox(). No such task: nothing happens."""
+    current = get_task(c, id)
+    if current is None:
+        return
     if "category" in fields:
         set_task_category(c, id, fields.pop("category"))
-    current = get_task(c, id)
-    if current and fields.get("project_id") and fields["project_id"] != current["project_id"] and "position" not in fields:
+    if fields.get("project_id") and fields["project_id"] != current["project_id"] and "position" not in fields:
         fields["position"] = _top(c, "tasks", "project_id = ?", fields["project_id"])  # filed: top of its project
     was = list_of(c, id)
     _update(c, "tasks", TASK_FIELDS, id, _fit_step(fields, current, today))
     _arrive(c, id, was)
-    if current and "remind_at" in fields and fields["remind_at"] != current["remind_at"]:
+    if "remind_at" in fields and fields["remind_at"] != current["remind_at"]:
         c.execute("UPDATE tasks SET reminded_at = NULL WHERE id = ?", (id,))  # a new time is sent again
+    if current["ground"]:
+        c.execute("DELETE FROM task_areas WHERE task_id = ? AND (SELECT NOT ground FROM tasks WHERE id = ?)", (id, id))
     _reopen_project(c, id)
-    _next_to_top(c, id, was_next=current is not None and current["step"] == "next")
+    _next_to_top(c, id, was_next=current["step"] == "next")
 
 
 @atomic
@@ -376,8 +414,8 @@ def _fit_step(fields, current=None, today=None):
     """An inbox item has no step, and drops any it's given. An H0 task is next, waiting or someday: next unless
     told or already one of the others (a later step arriving from a project is next). One joining a project leaves
     H0 and becomes a later step unless told otherwise, or already waiting. A someday H0 task's date is its tickler,
-    so one becoming someday drops a date that has already come (`today`, else the system's date), or it would be
-    back in the Inbox at once."""
+    so one made someday, or becoming someday, drops a date that has already come (`today`, else the system's date),
+    or it would be back in the Inbox at once. One already someday keeps a date set to a past day: tickled now."""
     project_id = fields["project_id"] if "project_id" in fields else current and current["project_id"]
     ground = fields["ground"] if "ground" in fields else current and current["ground"]
     if not project_id and not ground:
@@ -388,7 +426,7 @@ def _fit_step(fields, current=None, today=None):
         fields["step"] = step if step in ("waiting", "someday") else "next"
         due = fields["due_date"] if "due_date" in fields else current and current["due_date"]
         day = (today or date.today()).isoformat()
-        if fields["step"] == "someday" and due and due <= day and current and current["step"] != "someday":
+        if fields["step"] == "someday" and due and due <= day and not (current and current["step"] == "someday"):
             fields["due_date"] = None
         return fields
     if "project_id" in fields:
@@ -430,7 +468,10 @@ def delete_task(c, id):
 
 @atomic
 def abandon_task(c, id, now=None):
-    """A soft delete (stopping its timer): the task leaves every list but stays on Done, revivable."""
+    """A soft delete (stopping its timer): the open task leaves every list but stays on Done, revivable. A closed
+    one stays as it is."""
+    if not c.execute("SELECT 1 FROM tasks WHERE id = ? AND state = 'open'", (id,)).fetchone():
+        return
     running = timer_running(c)
     if running and running["task_id"] == id:
         timer_stop(c, now or datetime.now(timezone.utc))
@@ -441,15 +482,21 @@ def abandon_task(c, id, now=None):
 def revive_task(c, id):
     """A done or abandoned task (the same but for the name) comes back where it was: a later step of its project, an
     H0 task (next, waiting or someday, as it was), or an inbox item. A done project it belongs to is reopened, since it
-    has an open task again. A done repeat takes back the next instance its completion made, unless that has time on it."""
+    has an open task again. A done repeat takes back the next instance its completion made (repeat_spawns), if that is
+    still open with no time on it. A completion from before repeat_spawns: the first such open instance made since."""
     t = get_task(c, id)
     if t is None or t["state"] == "open":
         return
-    if t["state"] == "done" and t["recur"]:
-        c.execute("""DELETE FROM tasks WHERE id = (SELECT n.id FROM tasks n WHERE n.state = 'open' AND n.id > ?
-            AND n.title = ? AND n.recur = ? AND n.project_id IS ? AND n.created_at >= ?
-            AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = n.id) ORDER BY n.id LIMIT 1)""",
-                  (id, t["title"], t["recur"], t["project_id"], t["completed_at"]))
+    untouched = "n.state = 'open' AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = n.id)"
+    spawn = c.execute("SELECT next_id FROM repeat_spawns WHERE done_id = ?", (id,)).fetchone()
+    if spawn:
+        c.execute(f"DELETE FROM tasks WHERE id = (SELECT n.id FROM tasks n WHERE n.id = ? AND {untouched})", (spawn[0],))
+        c.execute("DELETE FROM repeat_spawns WHERE done_id = ?", (id,))
+    elif t["state"] == "done" and t["recur"]:
+        same, args = _same_repeat(t, "n")
+        c.execute(f"""DELETE FROM tasks WHERE id = (SELECT n.id FROM tasks n {CATEGORY_JOIN.replace("t.id", "n.id")}
+            WHERE {untouched} AND {same} AND n.id > ? AND n.created_at >= ? ORDER BY n.id LIMIT 1)""",
+                  (*args, id, t["completed_at"]))
     c.execute("""UPDATE tasks SET state = 'open', step = CASE WHEN project_id IS NULL THEN step ELSE 'later' END,
         completed_at = NULL WHERE id = ?""", (id,))
     _arrive(c, id, None)
@@ -484,6 +531,7 @@ def complete_task(c, id, today, now=None):
                   (new_id, id))  # and its contexts
         if t["list_position"] is not None:  # the next instance takes this one's place in its list
             c.execute("UPDATE list_positions SET position = ? WHERE task_id = ?", (t["list_position"], new_id))
+        c.execute("INSERT OR REPLACE INTO repeat_spawns (done_id, next_id) VALUES (?, ?)", (id, new_id))
     return new_id
 
 
@@ -521,8 +569,9 @@ def next_list(c):
 
 
 def overdue(c, today):
-    return c.execute(f"""{TASK_SELECT} WHERE t.state = 'open' AND t.step IN ('next', 'waiting') AND (t.ground OR {OPEN_PROJECT}) AND t.due_date < ?
-        ORDER BY t.due_date""", (today.isoformat(),)).fetchall()
+    """The due tasks (DUE) whose day has passed, oldest first: the Agenda's overdue part."""
+    return c.execute(f"""{TASK_SELECT} WHERE {DUE} AND t.due_date < ?
+        ORDER BY t.due_date, t.created_at DESC, t.id DESC""", (today.isoformat(),)).fetchall()
 
 
 def project_tasks(c, project_id):
@@ -684,17 +733,26 @@ def search(c, q):
     return {"tasks": tasks, "done": done, "projects": projects, "horizons": horizons, "references": references}
 
 
+def _same_repeat(t, alias="t"):
+    """A repeat's instances: the repeating tasks with its title and category in its project (or H0, or the inbox),
+    whatever their rule, so changing the rule keeps them one repeat; renaming it or changing its category starts a new
+    one. (SQL, args) for `alias` (tasks) and its task_categories joined as `tk`; _repeat_key() is the same in Python."""
+    a = alias
+    return (f"coalesce({a}.recur, '') != '' AND {a}.title = ? AND tk.name IS ? AND {a}.project_id IS ? AND {a}.ground = ?",
+            (t["title"], t["category"], t["project_id"], t["ground"]))
+
+
 def _repeat_key(t):
-    """A done repeat's instances share this; any other task is its own."""
-    return (t["title"], t["project_id"], t["ground"], t["recur"]) if t["recur"] else t["id"]
+    """A repeat's instances share this (as _same_repeat() matches them); any other task is its own."""
+    return (t["title"], (t["category"] or "").casefold(), t["project_id"], t["ground"]) if t["recur"] else t["id"]
 
 
-def _one_per_repeat(rows):
+def _one_per_repeat(rows, key=_repeat_key):
     """Closed tasks, newest first, with only the latest of each repeat's done instances."""
     seen, out = set(), []
     for t in rows:
-        if _repeat_key(t) not in seen:
-            seen.add(_repeat_key(t))
+        if key(t) not in seen:
+            seen.add(key(t))
             out.append(t)
     return out
 
@@ -703,11 +761,13 @@ def suggest(c, q, limit=10):
     """The best fuzzy title matches among tasks (done ones too, a repeat's latest only), projects, horizons and
     reference. Titles containing every query word come first, so scattered-letter matches can't crowd them out;
     then open items before done ones."""
-    cols = f"t.id, {LABEL} AS title, t.state, t.step, t.ground, t.recur, t.project_id, p.title AS project_title"
+    cols = f"""t.id, {LABEL} AS title, t.title AS bare_title, tk.name AS category, t.state, t.step, t.ground, t.recur,
+      t.project_id, p.title AS project_title"""
     tasks = c.execute(f"""SELECT {cols}, ({INBOX}) AS inbox FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
         {CATEGORY_JOIN} ORDER BY t.state != 'open', t.completed_at DESC""").fetchall()  # no notes: only titles count
     rows = [("task", r) for r in tasks if r["state"] == "open"]
-    rows += [("task", r) for r in _one_per_repeat(r for r in tasks if r["state"] != "open")]
+    rows += [("task", r) for r in _one_per_repeat((r for r in tasks if r["state"] != "open"),
+                                                 key=lambda r: _repeat_key({**r, "title": r["bare_title"]}))]
     rows += [("project", r) for r in c.execute("SELECT id, title, state FROM projects")]
     rows += [("horizon", r) for r in c.execute("SELECT id, title, level FROM horizons")]
     rows += [("reference", r) for r in c.execute("SELECT id, title FROM reference")]
@@ -833,8 +893,7 @@ def review_digest(c, today, since, days=14):
     only) and `done_projects`, what is `overdue`, the `flagged` (⚠) projects, the `waiting` tasks, the `someday`
     ideas up for review, the open dated tasks `ahead` (today to `days` on; not a someday's tickler) and how many
     items the `inbox` holds. Rows, as the review's own steps list them."""
-    ahead = c.execute(f"""{TASK_SELECT} WHERE t.state = 'open' AND t.due_date BETWEEN ? AND ?
-        AND coalesce(t.step, '') != 'someday' AND (t.project_id IS NULL OR {OPEN_PROJECT}) ORDER BY t.due_date, t.id""",
+    ahead = c.execute(f"""{TASK_SELECT} WHERE {DUE} AND t.due_date BETWEEN ? AND ? ORDER BY t.due_date, t.id""",
                       (today.isoformat(), (today + timedelta(days=days)).isoformat())).fetchall()
     return {"done": done_tasks(c, since=since, once=True), "done_projects": closed_projects(c, "done", since=since),
             "overdue": overdue(c, today), "flagged": [p for p in projects(c) if p["warning"]],
@@ -1325,11 +1384,11 @@ def repeat_history(c, t, now):
     doesn't repeat."""
     if not t["recur"]:
         return []
+    same, args = _same_repeat(t)
     rows = c.execute(f"""SELECT t.id, t.completed_at,
           coalesce((SELECT sum({SECONDS}) FROM time_entries e WHERE e.task_id = t.id), 0) AS secs
-        FROM tasks t {CATEGORY_JOIN} WHERE t.state = 'done' AND coalesce(t.recur, '') != '' AND t.title = ?
-          AND tk.name IS ? AND t.project_id IS ? AND t.ground = ? ORDER BY t.completed_at DESC, t.id DESC""",
-                     (iso(now), t["title"], t["category"], t["project_id"], t["ground"])).fetchall()
+        FROM tasks t {CATEGORY_JOIN} WHERE t.state = 'done' AND {same} ORDER BY t.completed_at DESC, t.id DESC""",
+                     (iso(now), *args)).fetchall()
     return [(r["completed_at"], round(r["secs"]), r["id"]) for r in rows]
 
 
@@ -1338,9 +1397,9 @@ def repeat_instances(c, t):
     for a task that doesn't repeat."""
     if not t["recur"]:
         return []
-    rows = c.execute(f"""SELECT t.id FROM tasks t {CATEGORY_JOIN} WHERE t.state IN ('open', 'done')
-          AND coalesce(t.recur, '') != '' AND t.title = ? AND tk.name IS ? AND t.project_id IS ? AND t.ground = ?
-          AND t.id != ?""", (t["title"], t["category"], t["project_id"], t["ground"], t["id"])).fetchall()
+    same, args = _same_repeat(t)
+    rows = c.execute(f"""SELECT t.id FROM tasks t {CATEGORY_JOIN} WHERE t.state IN ('open', 'done') AND {same}
+          AND t.id != ?""", (*args, t["id"])).fetchall()
     return [r["id"] for r in rows]
 
 
@@ -1383,8 +1442,6 @@ def save_text(c, table, id, fields, base):
     (now neither `base` nor the new text) is a conflict: nothing is written and the current text is returned
     for the page to ask about. Otherwise writes and returns None."""
     norm = lambda s: (s or "").replace("\r\n", "\n").strip()
-    if not c.in_transaction:  # no other save between the check and the write (inside one, its lock holds already)
-        c.execute("BEGIN IMMEDIATE")
     row = c.execute(f"SELECT {', '.join(text_fields(table))} FROM {table} WHERE id = ?", (id,)).fetchone()
     if any(norm(row[k]) not in (norm(base.get(k)), norm(v)) for k, v in fields.items()):
         return dict(row)  # nothing written; the outermost transaction ends it
