@@ -13,25 +13,32 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
   const fields = ["title", "notes"].map(n => form.elements[n]).filter(Boolean);
   const norm = s => (s ?? "").replace(/\r\n?/g, "\n").trim();
   const base = Object.fromEntries(fields.map(f => [f.name, f.value]));
-  let timer = null, inflight = null, again = false, conflict = false;
+  let timer = null, inflight = null, pending = null, again = false, conflict = false, refused = false;  // pending: what inflight sent
 
-  const dirty = () => fields.filter(f => norm(f.value) !== norm(base[f.name]) && (f.name !== "title" || f.value.trim()));
+  const dirty = (seen = base) => fields.filter(f => norm(f.value) !== norm(seen[f.name]) && (f.name !== "title" || f.value.trim()));
   const set = (f, v) => (f.setText ? f.setText(v) : (f.value = v));
 
-  // Resolves true once everything typed is saved, false on a conflict or a failure.
-  function save(keepalive = false) {
+  // Resolves true once everything typed is saved, false on a conflict or a failure (retried). A save asked for while
+  // one is on its way waits for it (hiding the page too), so it sends that one's text as its base and can't conflict
+  // with it; leaving the page, it can't wait (leave()). Refused for good (a 4xx: the record was deleted meanwhile), it
+  // says so and stops, resolving true, so an overlay can still close.
+  function save(keepalive = false, leaving = false) {
     clearTimeout(timer);
     if (conflict) return Promise.resolve(false);
-    if (inflight && !keepalive) { again = true; return inflight.then(() => save()); }
+    if (refused) return Promise.resolve(true);
+    if (inflight && leaving) return leave();
+    if (inflight) { again = true; return inflight.then(() => save(keepalive)); }
     const send = dirty();
     if (!send.length) return Promise.resolve(true);
     const sent = Object.fromEntries(send.map(f => [f.name, f.value]));
     const body = new URLSearchParams(sent);
     send.forEach(f => body.append("base_" + f.name, base[f.name]));
     status.textContent = "Saving…";
+    pending = sent;
     inflight = fetch(url, { method: "POST", body, keepalive })
       .then(async r => {
         if (r.status === 409) { showConflict(await r.json()); return false; }
+        if (r.status >= 400 && r.status < 500) { refuse(r.status); return true; }
         if (!r.ok) throw new Error(r.status);
         Object.assign(base, sent);
         changed();  // app.js: in a task's overlay, the page under it reloads on closing
@@ -39,11 +46,30 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
         return true;
       })
       .catch(() => { status.textContent = "Not saved · retrying"; timer = setTimeout(save, 3000); return false; })
-      .finally(() => { inflight = null; if (again) { again = false; save(); } });
+      .finally(() => { inflight = pending = null; if (again) { again = false; save(); } });
     return inflight;
   }
 
+  // The page is going while a save is on its way: a save waiting for it would never be sent, so what's typed since goes
+  // now (keepalive), with the text on its way as its base.
+  function leave() {
+    const seen = { ...base, ...pending }, send = dirty(seen);
+    if (send.length) {
+      const body = new URLSearchParams(Object.fromEntries(send.map(f => [f.name, f.value])));
+      send.forEach(f => body.append("base_" + f.name, seen[f.name]));
+      fetch(url, { method: "POST", body, keepalive: true }).catch(() => {});
+    }
+    return Promise.resolve(true);
+  }
+
   savers.push(() => save());
+
+  function refuse(code) {
+    refused = true;
+    const why = code === 404 ? "Not saved: it was deleted elsewhere." : `Not saved (error ${code}).`;
+    status.textContent = why;
+    (top.toast || toast)([why]);  // on the page around an overlay, so it's seen once the overlay closes
+  }
 
   form.addEventListener("submit", async e => {
     if (form.dataset.saved) return;  // saved just now: let it go
@@ -117,7 +143,7 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
     timer = setTimeout(save, 2000);
   });
   form.addEventListener("focusout", () => save());
-  addEventListener("pagehide", () => save(true));
+  addEventListener("pagehide", () => save(true, true));
   addEventListener("pageshow", e => { if (e.persisted) refresh(); });
   addEventListener("focus", refresh);
   document.addEventListener("visibilitychange", () => { if (document.hidden) save(true); else refresh(); });
