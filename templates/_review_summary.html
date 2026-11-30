@@ -1,9 +1,17 @@
-{#- The weekly review's summary (app.py: review_summary(), with an API key only): this week's, kept in a file; none
-    yet, the block is empty and static/app.js asks for it once the page is in. ↻ writes it again. Each decision
-    opens its record. #}
+{#- The weekly review's summary (app.py: review_summary(), with an API key only), laid out as a report: the seven
+    days it covers, their counts, what was done, what is slipping and what is ahead, then what needs a decision,
+    each opening its record. Kept in a file for the week; none yet, the block is empty and static/app.js asks for
+    it once the page is in. ↻ writes it again. #}
 <section class="review-summary"{% if not summary %} data-load hidden{% endif %}>
 {%- if summary %}
-  <p>{{ summary.text }} <button type="button" class="icon regenerate" title="Written {{ summary.made|short_date }} · write it again" aria-label="Write the summary again">↻</button></p>
-  {% if summary.decisions %}<ul class="plain">{% for url, title, why in summary.decisions %}<li><a href="{{ url }}">{{ title }}</a> <span class="hint">{{ why }}</span></li>{% endfor %}</ul>{% endif %}
+  <header>
+    <h2>Week in review</h2>
+    <span class="range">{{ summary.since|short_date }} – {{ summary.made|short_date }}</span>
+    <button type="button" class="icon regenerate" title="Written {{ summary.made|short_date }} · write it again" aria-label="Write the summary again">↻</button>
+  </header>
+  <dl class="figures">{% for label, n in summary.figures %}<div><dt>{{ label }}</dt><dd>{{ n }}</dd></div>{% endfor %}</dl>
+  <dl class="parts">{% for label, text in summary.parts %}<div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}</dl>
+  {% if summary.decisions %}<h3>Needs a decision</h3>
+  <ol class="plain">{% for url, title, why in summary.decisions %}<li><a href="{{ url }}">{{ title }}</a><span class="hint">{{ why }}</span></li>{% endfor %}</ol>{% endif %}
 {%- endif %}
 </section>
