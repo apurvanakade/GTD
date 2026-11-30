@@ -3843,44 +3843,84 @@ def test_send_to_inbox_keeps_only_title_category_and_notes(client, conn):
 # --- smart add (ai.py) -----------------------------------------------------
 
 READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "project": "", "contexts": [], "list": ""}
+NOTHING = {"changed": False, "suggestion": None, "said": "", "flashes": []}
 
 
-def understand(client, line):
-    return client.post("/capture/understand", data={"title": line}).get_json()
+def added(client, conn, line, **form):
+    """A task added by an add form's line, as a fetch (the capture dialog): its id, and the id capture() says to read."""
+    r = client.post("/capture", data={"title": line, **form}, headers={"X-Requested-With": "fetch"}).get_json()
+    return max(t["id"] for t in db.open_tasks(conn)), r["read"]
 
 
-def test_without_a_key_nothing_is_understood_and_nothing_asks(client, conn):
-    assert understand(client, "pay rent on the first of every month") == {}
-    assert "data-ai" not in client.get("/inbox").get_data(as_text=True)
+def read(client, id):
+    return client.post(f"/tasks/{id}/read").get_json()
 
 
-def test_understand_reads_a_line_into_the_forms_fields(client, conn, fake_ai):
+def test_without_a_key_nothing_is_read_and_nothing_asks(client, conn):
+    id, asked = added(client, conn, "pay rent on the first of every month")
+    assert asked is None and read(client, id) == NOTHING
+    client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
+    html = client.get("/inbox").get_data(as_text=True)
+    assert "data-ai" not in html and "data-read" not in html
+
+
+def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     seed(conn)
     assert "<body data-ai" in client.get("/inbox").get_data(as_text=True)
     fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "remind": "2026-10-31 09:00",
                              "project": "kitchen", "contexts": ["@Errands", "morning"], "category": "home", "list": "waiting"}
-    assert understand(client, "pay rent on the 1st, remind me the day before, waiting") == {
-        "title": "pay rent", "due_date": "2026-11-01", "remind_at": "2026-10-31 09:00", "project_id": "1",
-        "step": "waiting", "contexts": ["errands", "morning"], "category": "Home"}
+    line = "pay rent on the 1st, remind me the day before, waiting"
+    id, asked = added(client, conn, line)
+    assert asked == id and not fake_ai.calls  # added at once, as typed: nothing waits for Claude
+    t = db.get_task(conn, id)
+    assert (t["title"], t["inbox"], t["due_date"]) == (line, 1, None)
+    answer = read(client, id)
+    t = db.get_task(conn, id)
+    # What it says is set; where it says it goes is only suggested: it stays in the inbox.
+    assert (t["label"], t["due_date"], t["contexts"], t["inbox"], t["project_id"], t["step"]) == (
+        "Home: pay rent", "2026-11-01", "errands morning", 1, None, None)
+    assert local(t["remind_at"]) == datetime(2026, 10, 31, 9, 0)
+    assert answer["changed"] and answer["suggestion"] == {"to": "1", "place": "Kitchen"}
+    assert answer["said"].startswith("Home: pay rent · due 2026-11-01 · reminder ") and answer["said"].endswith("@errands · @morning")
     sent = fake_ai.calls[0]
     assert sent["model"] == "claude-haiku-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
     assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
     lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
     assert "Kitchen" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
     assert "Thursday 2026-10-22" in asked and "pay rent on the 1st" in asked and "2026-10-22" not in sent["system"][0]["text"]
-    assert "inbox item" not in lists + asked  # no task is sent
-    # No project: a list is an H0 step; a repeat is kept, tidied.
+    assert "inbox item" not in lists + asked  # no other task is sent
+    # A repeat needs a date, as on an add form: today. A list is an H0 step, suggested unless it's there already.
     fake_ai.answer = READ | {"title": "water plants", "recur": "Every  3 days", "list": "next"}
-    assert understand(client, "water plants every 3 days, next") == {
-        "title": "water plants", "recur": "every 3 days", "project_id": "h0", "step": "next"}
-    fake_ai.answer = READ | {"title": "book flights", "project": "Kitchen", "list": "someday"}  # a project has no someday
-    assert understand(client, "book flights for the kitchen someday") == {"title": "book flights", "project_id": "1"}
-    fake_ai.answer = READ | {"title": "water plants", "recur": "weekly", "project": "Kitchen", "list": "someday"}
-    assert understand(client, "water plants weekly, kitchen, someday") == {  # a later step: its Repeats box is on
-        "title": "water plants", "recur": "weekly", "project_id": "1"}
-    # A leading "Category: " read as the category leaves the title, or the label would say it twice.
-    fake_ai.answer = READ | {"title": "Discrete Math: grade hw", "category": "discrete math"}
-    assert understand(client, "Discrete Math: grade hw") == {"title": "grade hw", "category": "Discrete Math"}
+    id, _ = added(client, conn, "water plants every 3 days, next")
+    assert read(client, id)["suggestion"] == {"to": "h0", "place": "Next"}
+    t = db.get_task(conn, id)
+    assert (t["title"], t["recur"], t["due_date"], t["inbox"]) == ("water plants", "every 3 days", TODAY.isoformat(), 1)
+    id, _ = added(client, conn, "water plants every 3 days, next", project_id="h0", step="next")
+    assert read(client, id)["suggestion"] is None
+    # Only a place read: the title stays as typed, since the suggestion may be turned down.
+    fake_ai.answer = READ | {"title": "book flights", "project": "Kitchen", "list": "someday"}
+    id, _ = added(client, conn, "book flights for the kitchen someday")
+    assert read(client, id) == NOTHING | {"suggestion": {"to": "1", "place": "Kitchen"}, "said": "book flights for the kitchen someday"}
+    assert db.get_task(conn, id)["title"] == "book flights for the kitchen someday"
+    id, _ = added(client, conn, "book flights for the kitchen someday", project_id="1")  # there already: nothing to suggest
+    assert read(client, id)["suggestion"] is None
+    # A leading "Category: " is the form's to read (CATEGORY_LEAD); the rest is read, the category kept.
+    fake_ai.answer = READ | {"title": "grade hw", "due": "2026-10-23", "category": "discrete math"}
+    id, _ = added(client, conn, "Discrete Math: grade hw friday")
+    assert read(client, id)["changed"] and db.get_task(conn, id)["label"] == "Discrete Math: grade hw"
+    # A next action that gets a date leaves Next for the calendar: the answer says so.
+    fake_ai.answer = READ | {"title": "ring the bank", "due": "2026-10-23"}
+    id, _ = added(client, conn, "ring the bank on friday", project_id="h0", step="next")
+    assert read(client, id)["flashes"] == ["Dated, so it's on the calendar, not Next: Fri Oct 23."]
+
+
+def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn, fake_ai):
+    client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
+    client.post("/capture", data={"title": "pay rent ^nov 1"}, headers={"Referer": "/inbox"})  # marked by hand: read by its marks
+    ids = [t["id"] for t in db.inbox_tasks(conn)]
+    html = client.get("/inbox").get_data(as_text=True)
+    assert f'data-read="{min(ids)}"' in html
+    assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # asked for once
 
 
 @pytest.mark.parametrize("answer", [
@@ -3892,28 +3932,57 @@ def test_understand_reads_a_line_into_the_forms_fields(client, conn, fake_ai):
     {"title": "pay rent", "contexts": ["nowhere"]}, {"title": "pay rent", "category": "Money"},
     {"title": "pay rent", "list": "later"}, {"title": "pay rent", "contexts": "errands"},
     {"title": "call"},  # reworded, nothing read out of it
-    {"title": "pay rent", "recur": "monthly", "list": "waiting"},  # a waiting or someday task's Repeats box is off
+    {"title": "pay rent", "recur": "monthly", "list": "waiting"},  # a waiting or someday task doesn't repeat
     {"title": "pay rent", "recur": "monthly", "list": "someday"},
     {"title": "Errands: call mum", "category": "Home"},  # a leading category the answer doesn't take
 ])
-def test_an_answer_that_cant_be_used_leaves_the_line_as_typed(client, conn, fake_ai, answer):
+def test_an_answer_that_cant_be_used_leaves_the_task_as_typed(client, conn, fake_ai, answer):
     """Nothing typed is lost: the words of a field that can't be set would be gone from the title."""
     seed(conn)
     fake_ai.answer = READ | answer
-    assert understand(client, "call mum") == {}
+    id, _ = added(client, conn, "call mum")
+    assert read(client, id) == NOTHING and db.get_task(conn, id)["title"] == "call mum"
 
 
-def test_understand_gives_up_quietly(client, conn, fake_ai):
+@pytest.mark.parametrize("form, answer", [
+    ({"due_date": "2026-10-30"}, {"due": "2026-10-23"}),  # typed in its box otherwise
+    ({"category": "Home"}, {"category": "Discrete Math"}),
+    ({"project_id": "h0", "step": "waiting"}, {"recur": "weekly"}),  # a waiting task doesn't repeat
+    ({"project_id": "h0", "step": "someday"}, {"recur": "weekly", "due": "2026-10-23"}),
+])
+def test_what_the_task_already_says_otherwise_leaves_it_as_typed(client, conn, fake_ai, form, answer):
+    seed(conn)
+    fake_ai.answer = READ | {"title": "grade hw"} | answer
+    id, _ = added(client, conn, "grade hw on friday", **form)
+    before = dict(db.get_task(conn, id))
+    assert read(client, id) == NOTHING and dict(db.get_task(conn, id)) == before
+
+
+def test_reading_gives_up_quietly(client, conn, fake_ai):
+    id, _ = added(client, conn, "pay rent tomorrow")
     fake_ai.error = TimeoutError("slow")
-    assert understand(client, "pay rent tomorrow") == {}
+    assert read(client, id) == NOTHING
     fake_ai.error, fake_ai.stop_reason = None, "refusal"
-    assert understand(client, "pay rent tomorrow") == {}
+    assert read(client, id) == NOTHING
     fake_ai.stop_reason, fake_ai.answer = "end_turn", ["not", "an", "object"]
-    assert understand(client, "pay rent tomorrow") == {}
+    assert read(client, id) == NOTHING and db.get_task(conn, id)["title"] == "pay rent tomorrow"
     n = len(fake_ai.calls)
-    for line in ("", "pay rent ^nov 1", "x" * 501):  # blank, marked by hand, or no one-liner: not asked
-        assert understand(client, line) == {}
+    for line in ("pay rent ^nov 1", "x" * 501):  # marked by hand, or no one-liner: not to be read
+        assert added(client, conn, line)[1] is None
+    assert client.post("/capture", data={"link": "https://ex.com/", "page_title": "Ex"}, headers={"X-Requested-With": "fetch"}).get_json()["read"] is None
+    db.complete_task(conn, id, TODAY)
+    assert client.post(f"/tasks/{id}/read").status_code == 404 and client.post("/tasks/999/read").status_code == 404
     assert len(fake_ai.calls) == n
+    # Retitled while Claude was reading: left alone.
+    id, _ = added(client, conn, "ring the bank on friday")
+    fake_ai.answer = READ | {"title": "ring the bank", "due": "2026-10-23"}
+    ask = fake_ai.create
+
+    def retitled(**kw):
+        db.update_task(conn, id, title="ring the bank on monday")
+        return ask(**kw)
+    fake_ai.create = retitled
+    assert read(client, id) == NOTHING and db.get_task(conn, id)["due_date"] is None
 
 
 # --- inbox suggestions (ai.py) ---------------------------------------------
