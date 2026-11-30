@@ -1234,22 +1234,22 @@ def test_waiting_lists_the_waiting_tasks(page, live, conn):
 
 
 def test_review_summary_is_written_once_the_page_is_in(page, live, conn, fake_ai):
-    fake_ai.answer = {"summary": "A quiet week.", "decisions": [{"kind": "task", "id": 2, "why": "three weeks overdue"}]}
+    fake_ai.answer = {"moved": "A quiet week.", "slipping": "", "ahead": "", "decisions": [{"kind": "task", "id": 2, "why": "three weeks overdue"}]}
     page.goto(live + "/review")
     page.wait_for_selector(".review-summary >> text=A quiet week.")
     assert page.locator(".review-summary li").inner_text().split() == "buy tiles three weeks overdue".split()
     fake_ai.error = TimeoutError("slow")  # no answer: what's there stays
     page.click(".review-summary .regenerate")
     page.wait_for_selector(".flashes >> text=No summary.")
-    assert page.locator(".review-summary p").inner_text().startswith("A quiet week.")
-    fake_ai.error, fake_ai.answer = None, {"summary": "Second take.", "decisions": []}
+    assert page.locator(".review-summary .parts dd").inner_text() == "A quiet week."
+    fake_ai.error, fake_ai.answer = None, {"moved": "Second take.", "slipping": "", "ahead": "", "decisions": []}
     page.click(".review-summary .regenerate")
     page.wait_for_selector(".review-summary >> text=Second take.")
     assert not page.locator(".review-summary li").count() and len(fake_ai.calls) == 3
     page.click(".review-summary .regenerate")  # the new block's ↻ works too
     page.wait_for_function("document.querySelector('.review-summary .regenerate').disabled === false")
     page.goto(live + "/review?step=overdue")  # kept: another step shows it without asking
-    assert page.locator(".review-summary p").inner_text().startswith("Second take.") and len(fake_ai.calls) == 4
+    assert page.locator(".review-summary .parts dd").inner_text() == "Second take." and len(fake_ai.calls) == 4
 
 
 def test_review_arrow_keys_move_between_steps(page, live):
