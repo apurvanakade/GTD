@@ -397,10 +397,10 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 .flashes[popover] { right: auto; bottom: auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; color: var(--fg); }
 .flashes:has(a):hover { animation-play-state: paused; }  /* one with links stays while pointed at (app.js) */
 
-/* While Claude is asked (app.js asking()): a small ✻ turning in the window's top-left corner, a manual popover above any overlay. */
+/* While Claude is asked (app.js asking()): a small ✻ turning in the window's top-right corner, a manual popover above any overlay. */
 .asking[popover] {
-  inset: 6px auto auto 8px; margin: 0; padding: 0; border: 0; background: none; overflow: visible;
-  color: var(--accent); font-size: var(--fs-m); line-height: 1; pointer-events: none;
+  inset: 8px 10px auto auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible;
+  color: var(--accent); font-size: 1.4rem; line-height: 1; pointer-events: none;  /* a glyph, not text: off the type scale */
   animation: asking 2.4s linear infinite;
 }
 @keyframes asking { to { rotate: 1turn; } }
