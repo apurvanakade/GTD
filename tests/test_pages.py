@@ -139,6 +139,8 @@ def test_every_record_opens_only_in_a_frame(client, conn):
     task = client.get("/tasks/2?embed=overlay").get_data(as_text=True)  # "buy tiles", not running
     assert 'class="embed"' in task and "<base" not in task  # its forms and links stay in the frame
     assert 'name="project_id"' in task and "Start the timer" in task and 'class="overlay"' not in task
+    assert "<nav" not in task and 'class="bar"' not in task and "capture-dialog" not in task  # no chrome
+    assert 'name="title"' in task
     tid = db.add_task(conn, "ring Bob")
     assert client.post(f"/tasks/{tid}?embed=overlay", data={"recur": "weekly"}).location.endswith(f"/tasks/{tid}?embed=overlay")
     # A project's own forms stay in its frame (back to it); deleting it closes the overlay, as a task's does.
@@ -410,13 +412,6 @@ def test_suggest_and_search_list_a_repeat_once(client, conn):
     kinds = [s["kind"] for s in client.get("/search/suggest?q=vitamins").get_json()]
     assert kinds == ["next", "done"]
     assert len(db.search(conn, "vitamins")["done"]) == 1
-
-
-def test_an_embedded_task_page_has_no_chrome(client, conn):
-    tid = db.add_task(conn, "x", ground=1)
-    html = client.get(f"/tasks/{tid}?embed=overlay").get_data(as_text=True)
-    assert "<nav" not in html and 'class="bar"' not in html and "capture-dialog" not in html
-    assert 'name="title"' in html
 
 
 def test_non_ascii_digits_are_refused(client, conn):

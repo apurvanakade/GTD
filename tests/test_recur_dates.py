@@ -17,24 +17,22 @@ def test_parse(rule, expected):
     assert recur.parse(rule) == expected
 
 
-def test_next_due_keeps_anchor_and_skips_past():
-    assert recur.next_due("weekly", date(2026, 10, 25), TODAY) == date(2026, 11, 1)
-    assert recur.next_due("weekly", date(2026, 10, 1), TODAY) == date(2026, 10, 29)  # overdue: skip ahead
-    assert recur.next_due("monthly", date(2026, 1, 31), date(2026, 1, 31)) == date(2026, 2, 28)
-    assert recur.next_due("every 6 months", None, TODAY) == date(2027, 4, 22)
-
-
-def test_after_done_counts_from_completion():
-    rule = "every 2 weeks after done"
-    assert recur.next_due(rule, date(2026, 10, 1), TODAY) == date(2026, 11, 5)  # from today, not the overdue due date
-    assert recur.next_due(rule, date(2026, 12, 1), TODAY) == date(2026, 11, 5)  # even if completed early
-
-
-def test_next_due_skipping_ahead_does_not_drift():
-    # Overdue month-end and leap-day tasks keep their day when several periods are skipped.
-    assert recur.next_due("monthly", date(2026, 1, 31), TODAY) == date(2026, 10, 31)
-    assert recur.next_due("every 2 years", date(2024, 2, 29), TODAY) == date(2028, 2, 29)
-    assert recur.next_due("yearly", date(2024, 2, 29), TODAY) == date(2027, 2, 28)
+@pytest.mark.parametrize("rule,due,today,expected", [
+    # keeps its anchor, skipping past dates
+    ("weekly", date(2026, 10, 25), TODAY, date(2026, 11, 1)),
+    ("weekly", date(2026, 10, 1), TODAY, date(2026, 10, 29)),  # overdue: skip ahead
+    ("monthly", date(2026, 1, 31), date(2026, 1, 31), date(2026, 2, 28)),
+    ("every 6 months", None, TODAY, date(2027, 4, 22)),
+    # "after done" counts from completion: from today, not the overdue due date, even if completed early
+    ("every 2 weeks after done", date(2026, 10, 1), TODAY, date(2026, 11, 5)),
+    ("every 2 weeks after done", date(2026, 12, 1), TODAY, date(2026, 11, 5)),
+    # skipping ahead doesn't drift: overdue month-end and leap-day tasks keep their day over several periods
+    ("monthly", date(2026, 1, 31), TODAY, date(2026, 10, 31)),
+    ("every 2 years", date(2024, 2, 29), TODAY, date(2028, 2, 29)),
+    ("yearly", date(2024, 2, 29), TODAY, date(2027, 2, 28)),
+])
+def test_next_due(rule, due, today, expected):
+    assert recur.next_due(rule, due, today) == expected
 
 
 @pytest.mark.parametrize("text,expected", [  # TODAY is Thursday 2026-10-22
@@ -88,8 +86,9 @@ def test_in_hours_counts_real_hours_across_a_clock_change(new_york):
     assert dates.parse_when("in 30 min", datetime(2026, 11, 1, 1, 50, fold=1)) == datetime(2026, 11, 1, 2, 20)
 
 
-def test_feb_29_means_the_next_one():
-    assert dates.parse("feb 29", date(2027, 10, 1)) == date(2028, 2, 29)
-    assert dates.parse("feb 29", date(2026, 10, 1)) == date(2028, 2, 29)
-    assert dates.parse("feb 29", date(2028, 1, 1)) == date(2028, 2, 29)
-    assert dates.parse("feb 29 2027", date(2026, 10, 1)) is None
+@pytest.mark.parametrize("text,today,expected", [
+    ("feb 29", date(2027, 10, 1), date(2028, 2, 29)), ("feb 29", date(2026, 10, 1), date(2028, 2, 29)),
+    ("feb 29", date(2028, 1, 1), date(2028, 2, 29)), ("feb 29 2027", date(2026, 10, 1), None),
+])
+def test_feb_29_means_the_next_one(text, today, expected):
+    assert dates.parse(text, today) == expected

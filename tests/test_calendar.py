@@ -18,6 +18,9 @@ def test_calendar_shows_each_task_once_on_its_due_date(client, conn):
     assert "plants" not in html  # Oct 25 is before the grid; no future copies are projected
     assert client.get("/calendar?m=2026-10").data.decode().count(">↻ plants<") == 1
     assert "undated" not in html
+    db.add_task(conn, "overdue daily", ground=1, recur="daily", due_date="2026-10-15")  # not redrawn on today
+    assert client.get("/calendar?w=2026-10-15").get_data(as_text=True).count(">↻ overdue daily<") == 1
+    assert "overdue daily" not in client.get("/calendar?w=2026-10-22").get_data(as_text=True)
 
 
 def test_calendar_week_view(client, conn):
@@ -31,8 +34,6 @@ def test_calendar_week_view(client, conn):
     assert html.index(">Sun<") < html.index(">Mon<")  # weeks start on Sunday
     assert "18 Oct" in html and "24 Oct" in html
     assert "w=2026-10-25" in html and "w=2026-10-11" in html  # next / previous week
-    assert client.get("/calendar?w=bogus").status_code == 200
-    assert client.get("/calendar?m=bogus").status_code == 200
     assert "w=2026-10-18" in client.get("/calendar").data.decode()  # month view links to this week
 
 
@@ -161,27 +162,14 @@ SUMMARY:Late show
 DTSTART:20261023T000000Z
 DTEND:20261023T040000Z
 END:VEVENT
-END:VCALENDAR
-"""
-
-
-def test_external_event_in_utc_on_the_last_day_shown_stays(client, monkeypatch, new_york):
-    ics = """BEGIN:VCALENDAR
-VERSION:2.0
 BEGIN:VEVENT
-UID:1
+UID:5
 SUMMARY:Late dinner
 DTSTART:20261025T003000Z
 DTEND:20261025T013000Z
 END:VEVENT
 END:VCALENDAR
 """
-    monkeypatch.setattr(extcal, "fetch", lambda url: ics)
-    monkeypatch.setattr(extcal, "_feeds", {})
-    monkeypatch.setitem(app.config, "CALENDARS", extcal.parse_config("Mine=https://ok.test/a.ics"))
-    html = client.get("/calendar?w=2026-10-22").get_data(as_text=True)  # the week ends Sat Oct 24; it's 20:30 that night
-    days = {d: cell for d, cell in re.findall(r'<td data-date="([\d-]+)"(.*?)</td>', html, re.S)}
-    assert "<b>20:30</b> Late dinner" in days["2026-10-24"]
 
 
 def test_calendar_shows_external_events(client, conn, monkeypatch, new_york):
@@ -207,6 +195,7 @@ def test_calendar_shows_external_events(client, conn, monkeypatch, new_york):
     assert days["2026-10-22"].index("Conference") < days["2026-10-22"].index("Late show") \
         < days["2026-10-22"].index("dentist")  # all-day, then timed, then tasks
     assert "Late show" not in days["2026-10-23"]  # 20:00–24:00 local stays on its day
+    assert "<b>20:30</b> Late dinner" in days["2026-10-24"]  # Oct 25 in UTC, but the week's last day here
     assert "Called off" not in html
     assert re.search(r'class="x-1">Work <i class="warn" title="Couldn.{1,5}t fetch: ZeroDivisionError', html)
     client.get("/calendar?w=2026-10-22")
@@ -244,26 +233,13 @@ def test_calendar_month_greys_days_outside_the_month(client):
     assert ">26 Oct<" not in html  # month view labels days by number only
 
 
-def test_calendar_add(client, conn):
-    pid = db.add_project(conn, "Taxes")
-    r = client.post("/capture", data={"step": "next", "title": "file taxes", "due_date": "2027-04-15",
-                                       "project_id": str(pid)}, headers={"Referer": "/calendar"})
-    assert r.headers["Location"] == "/calendar"
-    (t,) = db.tasks_with_step(conn, "next")
-    assert (t["title"], t["due_date"]) == ("file taxes", "2027-04-15")
-    client.post("/capture", data={"step": "next", "title": "send forms", "due_date": "2027-04-01", "project_id": str(pid)})
-    assert db.get_task(conn, t["id"])["step"] == "next"  # existing next action is kept, the new one beside it
-    assert sorted(x["title"] for x in db.tasks_with_step(conn, "next")) == ["file taxes", "send forms"]
-    client.post("/capture", data={"step": "next", "title": "loose", "due_date": "2027-04-02"})
-    assert [x["title"] for x in db.inbox_tasks(conn)] == ["loose"]
-    client.post("/capture", data={"step": "next", "title": "bins", "due_date": "2027-04-02", "recur": "weekly", "project_id": "h0"})
-    assert [x["title"] for x in h0_next(conn)] == ["bins"]
-
-
 def test_add_a_next_action_on_the_calendar(client, conn):
     garden, busy = db.add_project(conn, "Garden"), db.add_project(conn, "Busy")
     db.add_task(conn, "first", step="next", project_id=busy)
     conn.commit()
+    r = client.post("/capture", data={"step": "next", "title": "file taxes", "due_date": "2027-04-15",
+                                       "project_id": str(garden)}, headers={"Referer": "/calendar"})
+    assert r.headers["Location"] == "/calendar"
     for title, project in (("dig", str(garden)), ("second", str(busy)), ("loose", ""), ("sweep", "h0"), ("  ", "h0")):
         r = client.post("/capture", data={"step": "next", "title": title, "project_id": project, "due_date": "2026-10-30"}, follow_redirects=True)
         assert (b"Added to the inbox" in r.data) == (title == "loose")
@@ -274,12 +250,10 @@ def test_add_a_next_action_on_the_calendar(client, conn):
     assert status["first"]["step"] == "next"
     assert status["loose"]["project_id"] is None and not status["loose"]["ground"]  # an inbox item, to be processed
     assert status["sweep"]["step"] == "next" and status["sweep"]["ground"]
-
-
-def test_calendar_shows_an_overdue_repeat_only_on_its_due_date(client, conn):
-    db.add_task(conn, "overdue daily", ground=1, recur="daily", due_date="2026-10-15")
-    assert client.get("/calendar?w=2026-10-15").get_data(as_text=True).count(">↻ overdue daily<") == 1
-    assert "overdue daily" not in client.get("/calendar?w=2026-10-22").get_data(as_text=True)
+    assert (status["file taxes"]["step"], status["file taxes"]["due_date"]) == ("next", "2027-04-15")
+    assert [x["title"] for x in db.inbox_tasks(conn)] == ["loose"]
+    client.post("/capture", data={"step": "next", "title": "bins", "due_date": "2027-04-02", "recur": "weekly", "project_id": "h0"})
+    assert sorted(x["title"] for x in h0_next(conn)) == ["bins", "sweep"]
 
 
 def test_one_definition_of_due(db_conn):
@@ -311,8 +285,8 @@ def test_a_task_finished_late_isnt_shown_as_overdue(client, conn):
     assert 'class="task overdue"' not in client.get("/done").get_data(as_text=True)
 
 
-def test_calendar_survives_the_ends_of_time(client):
-    for q in ("w=9999-12-31", "m=9999-12", "m=0001-01", "w=0001-01-01", "w=0001-01-08", "w=3001-01-01&n=2"):
+def test_calendar_survives_unreadable_dates(client):
+    for q in ("w=bogus", "m=bogus", "w=9999-12-31", "m=9999-12", "m=0001-01", "w=0001-01-01", "w=0001-01-08", "w=3001-01-01&n=2"):
         r = client.get(f"/calendar?{q}")
         assert r.status_code == 200, q
         assert "October 2026" in r.get_data(as_text=True) or "Oct 2026" in r.get_data(as_text=True), q  # today's

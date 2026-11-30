@@ -250,17 +250,6 @@ def test_new_project_from_task_form(client, conn):
     assert b'name="new_project"' in client.get(f"/tasks/{tid}?embed=overlay").data
 
 
-def test_new_option_without_a_name_picks_nothing(client, conn):
-    """The pickers' "＋ New…" option only reveals the name box; picked with the box left empty, it's no choice."""
-    tid = db.add_task(conn, "ring Bob")
-    html = client.get(f"/tasks/{tid}?embed=overlay").data.decode()
-    assert html.count('value="__new__"') == 1
-    client.post(f"/tasks/{tid}", data={"project_id": "__new__", "new_project": ""})
-    t = db.get_task(conn, tid)
-    assert t["project_id"] is None and not t["ground"]
-    assert not conn.execute("SELECT 1 FROM projects WHERE title = '__new__'").fetchone()
-
-
 def test_project_cards_are_plain(client, conn):
     """A project card is its title (⚠ when stalled): no progress fill, step count or idle fade."""
     pid = db.add_project(conn, "Garden")
@@ -346,14 +335,6 @@ def test_add_project_step_with_due_repeat_and_notes(client, conn):
     assert (t["project_id"], t["due_date"], t["recur"], t["notes"]) == (pid, "2026-10-23", "every 3 days", "the ferns")
 
 
-def test_reviving_a_project_clears_its_completion(db_conn):
-    pid = db.add_project(db_conn, "P")
-    db.close_project(db_conn, pid, "done")
-    assert db.get_project(db_conn, pid)["completed_at"]
-    db.revive_project(db_conn, pid)
-    assert db.get_project(db_conn, pid)["completed_at"] is None
-
-
 def test_new_project_is_not_created_without_a_task(client, conn):
     client.post("/capture", data={"step": "next", "title": " ", "project_id": "__new__", "new_project": "Ghost"})
     pid = db.add_project(conn, "P")
@@ -401,20 +382,14 @@ def test_projects_reorder(client, conn):
     assert 'data-reorder="/projects/order"' in html and html.count('class="grip"') == 3
 
 
-def test_revived_project_goes_to_the_top(db_conn):
+def test_a_revived_project_goes_to_the_top_without_its_completion(db_conn):
     a, b, s = db.add_project(db_conn, "a"), db.add_project(db_conn, "b"), db.add_project(db_conn, "s")
     db.close_project(db_conn, s, "done")
+    assert db.get_project(db_conn, s)["completed_at"]
     db.reorder_projects(db_conn, [a, b])
     db.revive_project(db_conn, s)
     assert [p["title"] for p in db.projects(db_conn)] == ["s", "a", "b"]
-
-
-def test_project_page_hides_completed_by_default(client, conn):
-    pid = db.add_project(conn, "P")
-    t = db.add_task(conn, "Finished step", step="next", project_id=pid)
-    db.complete_task(conn, t, TODAY)
-    assert "Finished step" not in client.get(f"/projects/{pid}?embed=overlay").get_data(as_text=True)
-    assert "Finished step" in client.get(f"/projects/{pid}?done=1&embed=overlay").get_data(as_text=True)
+    assert db.get_project(db_conn, s)["completed_at"] is None
 
 
 def test_a_project_dropped_on_done_closes_it(client, conn):
@@ -575,7 +550,7 @@ def test_projects_tab_is_a_flat_list(client, conn):
     assert page.count('data-reorder="/projects/order"') == 1 and page.count("data-projects-list") == 1
 
 
-def test_project_page_lists_its_abandoned_steps_below_completed(client, conn):
+def test_project_page_shows_completed_then_abandoned_steps_on_show_completed(client, conn):
     pid = db.add_project(conn, "Garden")
     done = db.add_task(conn, "weeded", step="later", project_id=pid)
     db.complete_task(conn, done, TODAY)
@@ -585,13 +560,23 @@ def test_project_page_lists_its_abandoned_steps_below_completed(client, conn):
     completed, abandoned = page.split("<h2>Completed")[1].split("<h2>Abandoned")
     assert ">weeded<" in completed and ">pond<" not in completed
     assert ">pond<" in abandoned and f"/tasks/{dropped}/revive" in abandoned
-    # Hidden with the completed ones; absent when there are none.
-    assert "<h2>Abandoned" not in client.get(f"/projects/{pid}?embed=overlay").get_data(as_text=True)
+    # Both hidden by default; no Abandoned heading when there are none.
+    hidden = client.get(f"/projects/{pid}?embed=overlay").get_data(as_text=True)
+    assert ">weeded<" not in hidden and "<h2>Abandoned" not in hidden
     other = db.add_project(conn, "Empty")
     assert "<h2>Abandoned" not in client.get(f"/projects/{other}?done=1&embed=overlay").get_data(as_text=True)
 
 
-def test_new_project_option_without_a_name_keeps_the_project(client, conn):
+def test_new_project_option_without_a_name_picks_nothing(client, conn):
+    """The pickers' "＋ New…" option only reveals the name box; picked with the box left empty, it's no choice."""
+    loose = db.add_task(conn, "ring Bob")
+    html = client.get(f"/tasks/{loose}?embed=overlay").data.decode()
+    assert html.count('value="__new__"') == 1
+    client.post(f"/tasks/{loose}", data={"project_id": "__new__", "new_project": ""})
+    t = db.get_task(conn, loose)
+    assert t["project_id"] is None and not t["ground"]  # still in the inbox
+    assert not conn.execute("SELECT 1 FROM projects WHERE title = '__new__'").fetchone()
+    # A step keeps its project.
     pid = db.add_project(conn, "P")
     tid = db.add_task(conn, "t", project_id=pid)
     client.post(f"/tasks/{tid}", data={"project_id": "__new__", "new_project": "", "step": "waiting"})

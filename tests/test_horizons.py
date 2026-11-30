@@ -22,6 +22,11 @@ def test_horizons(client, conn):
     assert db.get_horizon(conn, pid) is not None  # purpose can't be deleted
     r = client.post(f"/horizons/{gid}/delete")
     assert db.get_horizon(conn, gid) is None and r.headers["Location"] == "/horizons?level=goal"  # back to its card
+    # One add line, its level the card's.
+    html = client.get("/horizons?level=area").get_data(as_text=True)
+    assert len(re.findall(r'<form[^>]*class="add', html)) == 1
+    client.post("/horizons", data={"level": "area", "title": "Health"})
+    assert [h["title"] for h in db.horizons(conn)["area"]] == ["Health"]
 
 
 def test_horizons_page_is_laid_out_like_the_review(client, conn):
@@ -111,13 +116,6 @@ def test_horizons_reorder(client, conn, level):
     assert [h["title"] for h in db.horizons(conn)[other]][0] == "zz other"
     html = client.get(f"/horizons?level={level}").get_data(as_text=True)
     assert f'data-reorder="/horizons/order/{level}"' in html
-
-
-def test_horizons_has_one_add_line_with_a_level(client, conn):
-    html = client.get("/horizons?level=area").get_data(as_text=True)
-    assert len(re.findall(r'<form[^>]*class="add', html)) == 1
-    client.post("/horizons", data={"level": "area", "title": "Health"})
-    assert [h["title"] for h in db.horizons(conn)["area"]] == ["Health"]
 
 
 def test_an_area_is_a_note_on_horizons(client, conn):
