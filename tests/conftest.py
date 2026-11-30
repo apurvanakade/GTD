@@ -69,6 +69,15 @@ def conn(client):
     c.close()
 
 
+def someday(c, title, due_date=None, **fields):
+    """An H0 someday task with `due_date` as its tickler, past or not: add_task() drops a past one (a new someday task
+    would be back in the Inbox at once), so a tickled one is made first, then dated."""
+    id = db.add_task(c, title, ground=1, step="someday", today=TODAY, **fields)
+    if due_date:
+        db.update_task(c, id, due_date=due_date)
+    return id
+
+
 def seed(c):
     """One of everything the UI can show, so pages render every branch. Deterministic ids."""
     goal = db.add_horizon(c, "goal", "Ship the kitchen")
@@ -114,8 +123,8 @@ def seed(c):
     db.close_project(c, dropped, "abandoned")
     db.add_task(c, "parcel from Ann", ground=1, step="waiting", due_date="2026-10-27")  # H0, waiting
     italian = db.add_task(c, "learn Italian", notes="evenings", ground=1, step="someday")  # H0, someday
-    db.add_task(c, "sail", ground=1, step="someday", due_date=TODAY.isoformat())  # tickled: back in the Inbox
-    db.add_task(c, "write a book", ground=1, step="someday", due_date="2026-12-01")  # out of sight until then
+    someday(c, "sail", TODAY.isoformat())  # tickled: back in the Inbox
+    someday(c, "write a book", "2026-12-01")  # out of sight until then
     db.mark_reviewed(c, italian, NOW - timedelta(days=3), table="task")
     # Next's own: undated H0 next actions (a dated one is the calendar's), one with a reminder still to come.
     measure = db.add_task(c, "measure wall", step="next", ground=1)

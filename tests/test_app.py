@@ -5,7 +5,7 @@ import re
 import sqlite3
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
@@ -15,7 +15,7 @@ import app as app_module
 import extcal
 import recur
 from app import HORIZON_STEPS, REVIEW_PHASES, REVIEW_STEPS, SERIES_ENTRIES, app, local_input
-from conftest import NOW, TODAY, seed
+from conftest import NOW, TODAY, seed, someday
 
 def h0_next(conn):
     """Every open H0 next action, repeats not yet due included."""
@@ -667,7 +667,7 @@ def test_calendar_colors_tasks_by_kind(client, conn):
     db.add_task(conn, "nexty", step="next", project_id=act, due_date="2026-10-23")
     db.add_task(conn, "stepy", step="later", project_id=act, due_date="2026-10-23")
     db.add_task(conn, "groundy", step="next", ground=1, due_date="2026-10-23")
-    db.add_task(conn, "dreamy", step="someday", ground=1, due_date="2026-10-23")  # its tickler
+    someday(conn, "dreamy", "2026-10-23")  # its tickler
     db.add_task(conn, "waity", step="waiting", project_id=act, due_date="2026-10-23")
     html = client.get("/calendar").data.decode()
     for kind, title in (("next", "nexty"), ("later", "stepy"), ("next", "groundy"), ("someday", "dreamy"),
@@ -1220,6 +1220,110 @@ def test_reviving_a_done_repeat_takes_back_its_next_instance(client, conn):
     db.timer_stop(conn, NOW)
     client.post(f"/tasks/{t}/revive")  # an instance with time on it is kept
     assert sorted(r["id"] for r in db.open_tasks(conn)) == [t, timed]
+
+
+def test_reviving_a_repeat_takes_back_exactly_its_own_next_instance(client, conn):
+    """The next instance a completion made, whatever was edited on it since; never another one of the repeat."""
+    t = db.add_task(conn, "water plants", step="next", ground=1, recur="weekly", due_date="2026-10-22")
+    second = db.complete_task(conn, t, TODAY)
+    db.update_task(conn, second, recur="every 2 weeks")  # its rule edited
+    db.revive_task(conn, t)
+    assert db.get_task(conn, second) is None and db.get_task(conn, t)["state"] == "open"
+    # A chain #1 → #2 → #3: reviving #1 brings it back, and #3 (#2's) stays.
+    second = db.complete_task(conn, t, TODAY)
+    third = db.complete_task(conn, second, TODAY)
+    db.revive_task(conn, t)
+    assert {r["id"] for r in db.open_tasks(conn)} == {t, third}
+    db.revive_task(conn, second)  # and #2 takes back #3
+    assert {r["id"] for r in db.open_tasks(conn)} == {t, second}
+    # #2's next instance deleted for good: its id goes to the next task added, and reviving #2 takes back nothing.
+    third = db.complete_task(conn, second, TODAY)
+    db.delete_task(conn, third)
+    unrelated = db.add_task(conn, "call mom", step="next", ground=1)
+    another = db.add_task(conn, "water plants", step="next", ground=1, recur="weekly", due_date="2026-10-29")
+    db.revive_task(conn, second)
+    assert db.get_task(conn, unrelated) and db.get_task(conn, another)
+
+
+def test_reviving_a_repeat_completed_before_spawns_were_kept(client, conn):
+    """A completion with no repeat_spawns row (from before it existed): the first open untimed instance made since."""
+    t = db.add_task(conn, "water plants", step="next", ground=1, recur="weekly", due_date="2026-10-22", category="Home")
+    other = db.add_task(conn, "water plants", step="next", ground=1, recur="weekly", due_date="2026-10-29")  # no category
+    new = db.complete_task(conn, t, TODAY)
+    conn.execute("DELETE FROM repeat_spawns")
+    conn.commit()
+    db.revive_task(conn, t)
+    assert db.get_task(conn, new) is None and db.get_task(conn, other)["state"] == "open"
+
+
+def test_a_repeat_is_its_title_category_and_place_whatever_its_rule(client, conn):
+    """Search, suggest, History and revive group a repeat's instances alike: rule changes don't split it, a category does."""
+    a = db.add_task(conn, "stretch", step="next", ground=1, recur="daily", due_date="2026-10-22")
+    b = db.complete_task(conn, a, TODAY)
+    db.update_task(conn, b, recur="weekly")
+    c_ = db.complete_task(conn, b, TODAY)
+    other = db.add_task(conn, "stretch", step="next", ground=1, recur="daily", due_date="2026-10-22", category="Gym")
+    db.complete_task(conn, other, TODAY)
+    assert len(db.repeat_history(conn, db.get_task(conn, c_), NOW)) == 2
+    assert sorted(t["category"] or "" for t in db.search(conn, "stretch")["done"]) == ["", "Gym"]
+    done = [r for kind, r in db.suggest(conn, "stretch") if kind == "task" and r["state"] == "done"]
+    assert sorted(r["title"] for r in done) == ["Gym: stretch", "stretch"]
+
+
+def test_leaving_h0_unlinks_the_area(client, conn):
+    area = db.add_horizon(conn, "area", "Home")
+    t = db.add_task(conn, "fix gate", step="next", ground=1)
+    db.link_task(conn, t, area)
+    db.update_task(conn, t, project_id=db.add_project(conn, "Garden"))
+    db.update_task(conn, t, project_id=None, ground=1)
+    assert not conn.execute("SELECT 1 FROM task_areas WHERE task_id = ?", (t,)).fetchone()
+
+
+def test_a_new_someday_task_drops_a_date_already_come(client, conn):
+    """Its date is its tickler: one already come would put it back in the Inbox at once (a repeat's first date, ^today)."""
+    for title in ("stretch *weekly", "learn Greek ^today"):
+        client.post("/someday/add", data={"title": title})
+    assert db.inbox_list(conn, TODAY) == []
+    assert {t["title"]: t["due_date"] for t in db.tasks_with_step(conn, "someday")} == {"stretch": None, "learn Greek": None}
+    future = db.add_task(conn, "sail", ground=1, step="someday", due_date="2026-11-01", today=TODAY)
+    assert db.get_task(conn, future)["due_date"] == "2026-11-01"  # a later one is kept
+
+
+def test_closed_and_missing_tasks_are_left_alone(client, conn):
+    t = db.add_task(conn, "x")
+    db.complete_task(conn, t, TODAY)
+    db.abandon_task(conn, t)
+    assert db.get_task(conn, t)["state"] == "done"  # done stays done
+    db.update_task(conn, 999, category="Ghost")
+    assert not conn.execute("SELECT 1 FROM task_categories").fetchone()
+
+
+def test_a_transaction_takes_the_write_lock_before_reading(client, conn):
+    """What a transaction reads before its first write can't change under it; and it all rolls back together."""
+    other = db.connect(app.config["DB_PATH"])
+    other.execute("PRAGMA busy_timeout = 0")
+    with db.transaction(conn):
+        conn.execute("SELECT count(*) FROM tasks").fetchone()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            other.execute("INSERT INTO tasks (title) VALUES ('sneaked in')")
+    other.rollback()
+    with pytest.raises(ZeroDivisionError):
+        with db.transaction(conn):
+            db.add_task(conn, "outer")
+            with db.transaction(conn):
+                db.add_task(conn, "inner")
+                1 / 0
+    assert db.open_tasks(conn) == []
+    other.close()
+
+
+def test_an_old_database_missing_a_column_fails_at_connect(tmp_path):
+    path = tmp_path / "old.db"
+    old = sqlite3.connect(path)
+    old.execute("CREATE TABLE tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL)")
+    old.close()
+    with pytest.raises(RuntimeError, match=r"tasks\.notes.*tasks\.state"):
+        db.connect(str(path))
 
 
 def test_edit_and_delete_time_entries(client, conn):
@@ -2050,14 +2154,26 @@ def test_h0_task_can_join_a_project_directly(client, conn):
     assert (t["ground"], t["step"], t["project_id"]) == (0, "later", pid)
 
 
-def test_review_overdue_lists_every_open_projects_steps(client, conn):
-    """A waiting-for past its follow-up date is overdue like a next action; a closed project's steps aren't open."""
+def test_one_definition_of_due(client, conn):
+    """Overdue, the Agenda, the nav's counts and the review's digest agree: every open dated task, wherever it is
+    (inbox, any step, H0, an open project), except a someday task, whose date is its tickler (back in the Inbox)."""
     ids = seed(conn)
     chase = db.add_task(conn, "chase the permit", project_id=ids["waiting"], step="waiting", due_date="2026-10-01")
     later = db.add_task(conn, "later overdue", project_id=ids["waiting"], step="later", due_date="2026-10-01")
+    loose = db.add_task(conn, "inbox overdue", due_date="2026-10-02")
+    tickler = someday(conn, "tickled idea", "2026-10-03")
+    closed = db.add_project(conn, "Closed")
+    gone = db.add_task(conn, "closed project's step", project_id=closed, step="next", due_date="2026-10-04")
+    db.close_project(conn, closed, "abandoned")
     overdue = [t["id"] for t in db.overdue(conn, TODAY)]
-    assert chase in overdue and later not in overdue  # a later step isn't acted on yet
+    assert {chase, later, loose} <= set(overdue) and tickler not in overdue and gone not in overdue
     assert "buy tiles" in [t["title"] for t in db.overdue(conn, TODAY)]
+    agenda = db.agenda(conn, TODAY)
+    assert [t["id"] for t in agenda if t["due_date"] < TODAY.isoformat()] == overdue
+    counts = db.counts(conn, TODAY)
+    assert (counts["overdue"], counts["agenda"]) == (len(overdue), len(agenda))
+    assert [t["id"] for t in db.review_digest(conn, TODAY, NOW)["overdue"]] == overdue
+    assert tickler in [t["id"] for t in db.inbox_list(conn, TODAY)]  # where a tickled someday task is instead
 
 
 def test_next_repeat_keeps_its_place_in_the_project(client, conn):
@@ -2437,6 +2553,19 @@ AT = datetime(2026, 10, 22, 14, 30)  # Thursday afternoon, local
 ])
 def test_natural_times(text, expected):
     assert dates.parse_when(text, AT) == expected
+
+
+def test_in_hours_counts_real_hours_across_a_clock_change(new_york):
+    when = dates.parse_when("in 2 hours", datetime(2026, 11, 1, 0, 30))  # 00:30 EDT; two hours on is 01:30 EST
+    assert when.astimezone() == datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc)
+    assert dates.parse_when("in 30 min", datetime(2026, 11, 1, 1, 50, fold=1)) == datetime(2026, 11, 1, 2, 20)
+
+
+def test_feb_29_means_the_next_one():
+    assert dates.parse("feb 29", date(2027, 10, 1)) == date(2028, 2, 29)
+    assert dates.parse("feb 29", date(2026, 10, 1)) == date(2028, 2, 29)
+    assert dates.parse("feb 29", date(2028, 1, 1)) == date(2028, 2, 29)
+    assert dates.parse("feb 29 2027", date(2026, 10, 1)) is None
 
 
 def test_task_page_sets_a_reminder_in_words(client, conn):
@@ -3492,8 +3621,8 @@ def test_tasks_move_to_and_from_someday(client, conn):
 
 
 def test_tickled_tasks_come_back_to_the_inbox(client, conn):
-    due = db.add_task(conn, "learn Italian", ground=1, step="someday", due_date="2026-10-22")
-    later = db.add_task(conn, "read Dune", ground=1, step="someday", due_date="2026-11-01")
+    due = someday(conn, "learn Italian", "2026-10-22")
+    later = someday(conn, "read Dune", "2026-11-01")
     plain = db.add_task(conn, "sail", ground=1, step="someday")
     item = db.add_task(conn, "call plumber")
     # One task list, the same rows as everywhere: tickled someday tasks first, then the inbox items.
@@ -3506,7 +3635,7 @@ def test_tickled_tasks_come_back_to_the_inbox(client, conn):
     assert f'action="/tasks/{due}/to-inbox"' in row and "H0 · someday" not in html  # ↩ clears it into a plain item
     assert f'href="/tasks/{later}"' not in html and f'href="/tasks/{plain}"' not in html
     # A mixed drag saves each list's own order: the inbox items' and the someday tasks'.
-    other = db.add_task(conn, "old idea", ground=1, step="someday", due_date="2026-10-01")
+    other = someday(conn, "old idea", "2026-10-01")
     second = db.add_task(conn, "buy milk")
     assert [t["title"] for t in db.inbox_list(conn, TODAY)] == ["old idea", "learn Italian", "buy milk", "call plumber"]
     client.post("/tasks/order", data={"ids": f"{item},{due},{second},{other}"}, headers=FETCH)
@@ -3519,8 +3648,8 @@ def test_review_someday_step_lists_tasks_and_hides_tickled_ones(client, conn):
     old = db.add_task(conn, "old task", ground=1, step="someday")
     db.mark_reviewed(conn, old, NOW - timedelta(days=40), table="task")
     never = db.add_task(conn, "never task", ground=1, step="someday")
-    db.add_task(conn, "hidden task", ground=1, step="someday", due_date="2026-12-01")
-    back = db.add_task(conn, "back task", ground=1, step="someday", due_date="2026-10-22")
+    someday(conn, "hidden task", "2026-12-01")
+    back = someday(conn, "back task", "2026-10-22")
     db.mark_reviewed(conn, back, NOW - timedelta(days=3), table="task")
     html = client.get("/review?step=someday").get_data(as_text=True)
     c = card(html, "someday")
@@ -3818,7 +3947,7 @@ def test_send_to_inbox_keeps_only_title_category_and_notes(client, conn):
                     remind_at="2026-10-30T13:00:00+00:00", notes="white", contexts=["home"], category="diy")
     db.timer_start(conn, t, NOW - timedelta(hours=1))
     db.timer_stop(conn, NOW)
-    h0 = db.add_task(conn, "someday idea", step="someday", ground=1, due_date="2026-12-01")
+    h0 = someday(conn, "someday idea", "2026-12-01")
     db.link_task(conn, h0, area)
     db.mark_reviewed(conn, h0, NOW, table="task")
     page = client.get(f"/projects/{pid}?embed=overlay").get_data(as_text=True)

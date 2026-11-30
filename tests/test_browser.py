@@ -13,7 +13,7 @@ from werkzeug.serving import make_server
 
 import db
 from app import app, local_input
-from conftest import NOW, TODAY, seed
+from conftest import NOW, TODAY, seed, someday
 
 pytestmark = pytest.mark.browser
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -2098,7 +2098,7 @@ def test_overlay_arrows_walk_the_list_it_was_opened_from(page, live, conn):
 
 def test_a_disabled_repeat_box_isnt_saved_with_the_other_fields(page, live, conn):
     """A repeating someday task's Tickler cleared: the dormant rule mustn't bring a date of today with it."""
-    tid = db.add_task(conn, "idea", ground=1, step="someday", recur="weekly", due_date="2026-12-01")
+    tid = someday(conn, "idea", "2026-12-01", recur="weekly")
     conn.commit()
     page.goto(live + f"/someday?task={tid}")
     due = page.frame_locator("dialog.overlay iframe").locator("main input[name=due_date]")
