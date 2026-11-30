@@ -126,7 +126,7 @@ def new_project_made(title, **fields):
 
 @app.after_request
 def projects_changed(r):
-    """The page's project lists (project_select(), project_targets(), file_menu()) are stale once a project is made in the
+    """The page's project lists (project_select(), places() as the drop panel and the File to menu) are stale once a project is made in the
     background: the header has refreshProjects() in static/net.js redraw them all."""
     if g.get("projects_changed"):
         r.headers["X-Projects-Changed"] = "1"

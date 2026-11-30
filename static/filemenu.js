@@ -2,7 +2,7 @@ import {fileMenu} from './net.js';
 import {fileTasks} from './lists.js';
 
 // A task row's → (file_to_button() in _task.html) opens the File to menu under it: the drop panel's places
-// (file_menu(), fetched once per page from /tasks/file-to, again after refreshProjects()), its own place marked and
+// (places('menu'), fetched once per page from /tasks/file-to, again after refreshProjects()), its own place marked and
 // not offered. Typing filters them; ↑ ↓ and Enter pick, as a click does; "＋ New project…" asks for the name first.
 // A pick files the row, or every shift-selected row with it (as a drag of a selected row does). Esc or a click
 // elsewhere closes it (a popover, so in the top layer, over an overlay too).
