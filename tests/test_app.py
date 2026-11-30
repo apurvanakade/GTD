@@ -3924,6 +3924,15 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     fake_ai.answer = READ | {"title": "grade hw", "due": "2026-10-23", "category": "discrete math"}
     id, _ = added(client, conn, "Discrete Math: grade hw friday")
     assert read(client, id)["changed"] and db.get_task(conn, id)["label"] == "Discrete Math: grade hw"
+    # A category or context the line clearly belongs to is set though not named: it moves nothing, the title stays.
+    seed(conn)
+    fake_ai.answer = READ | {"title": "grade induction quiz", "category": "discrete math", "contexts": ["morning"]}
+    id, _ = added(client, conn, "grade induction quiz")
+    assert read(client, id)["changed"]
+    t = db.get_task(conn, id)
+    assert (t["label"], t["contexts"]) == ("Discrete Math: grade induction quiz", "morning")
+    prompt = fake_ai.calls[-1]["system"][0]["text"]
+    assert "Never infer" not in prompt and "clearly belongs to" in prompt
     # A next action that gets a date leaves Next for the calendar: the answer says so.
     fake_ai.answer = READ | {"title": "ring the bank", "due": "2026-10-23"}
     id, _ = added(client, conn, "ring the bank on friday", project_id="h0", step="next")
@@ -3984,6 +3993,13 @@ def test_what_the_title_says_wins_over_the_boxes(client, conn, fake_ai):
     t = db.get_task(conn, id)
     assert (t["label"], t["due_date"], t["recur"]) == ("Home: dentist", "2026-10-23", "yearly")
     assert local(t["remind_at"]) == datetime(2026, 10, 23, 8, 0)
+    # Claude is told the box's category, so it doesn't guess another, which would leave the whole line as typed.
+    user = fake_ai.calls[-1]["messages"][0]["content"]
+    assert "Category: Home" in str(user)
+    fake_ai.answer = READ | {"title": "call mum", "due": "2026-10-23"}
+    id, _ = added(client, conn, "call mum friday")
+    read(client, id)
+    assert "Category:" not in str(fake_ai.calls[-1]["messages"][0]["content"])
 
 
 def test_reading_gives_up_quietly(client, conn, fake_ai):
