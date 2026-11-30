@@ -603,10 +603,13 @@ def counts(c, today):
 
 # --- contexts --------------------------------------------------------------
 
+CONTEXT_SELECT = """SELECT x.*, (SELECT count(*) FROM task_contexts tc JOIN tasks t ON t.id = tc.task_id
+    WHERE tc.context_id = x.id AND t.state = 'open') AS open FROM contexts x"""
+
+
 def contexts(c):
     """Every context in its dragged order, new ones on top, with `open`, its open tasks."""
-    return c.execute("""SELECT x.*, (SELECT count(*) FROM task_contexts tc JOIN tasks t ON t.id = tc.task_id
-        WHERE tc.context_id = x.id AND t.state = 'open') AS open FROM contexts x ORDER BY x.position, x.id""").fetchall()
+    return c.execute(f"{CONTEXT_SELECT} ORDER BY x.position, x.id").fetchall()
 
 
 def _context_id(c, name):
@@ -642,7 +645,7 @@ def context_counts(c, task_ids):
 
 
 def get_context(c, id):
-    return next((x for x in contexts(c) if x["id"] == id), None)
+    return c.execute(f"{CONTEXT_SELECT} WHERE x.id = ?", (id,)).fetchone()
 
 
 @atomic

@@ -4115,6 +4115,11 @@ def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn
     assert f'data-read="{min(ids)}"' in html
     assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # asked for once
     assert not fake_ai.calls  # the page's JS asks, not the server
+    # A flash left queued (a background save that flashed and answered 204) waits for the page too, not a refetch.
+    with client.session_transaction() as s:
+        s["_flashes"] = [("message", "Saved in the background.")]
+    assert "Saved in the background." not in client.get("/inbox", headers=FETCH).get_data(as_text=True)
+    assert "Saved in the background." in client.get("/inbox").get_data(as_text=True)
 
 
 def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch, caplog):

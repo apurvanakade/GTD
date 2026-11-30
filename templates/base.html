@@ -115,8 +115,9 @@
 {% for src in overlays %}<dialog class="overlay" tabindex="-1"><button type="button" class="close icon" title="Close (Esc)" aria-label="Close">×</button><iframe title="Overlay" src="{{ src }}"></iframe></dialog>
 {% endfor %}
 {% endif %}
-{# Messages float over the page and fade, so a record page opened on its title (below) still shows them. #}
-{% with flashes = get_flashed_messages() %}{% if flashes %}<div class="flashes" role="status">{% for m in flashes %}<p class="flash">{{ m }}</p>{% endfor %}</div>{% endif %}{% endwith %}
+{# Messages float over the page and fade, so a record page opened on its title (below) still shows them. Not on a copy
+   the JS fetches to redraw part of the page (`fetched`): it would take them, and the JS throws the rest away. #}
+{% with flashes = [] if fetched else get_flashed_messages() %}{% if flashes %}<div class="flashes" role="status">{% for m in flashes %}<p class="flash">{{ m }}</p>{% endfor %}</div>{% endif %}{% endwith %}
 <main>
   {#- The task lists' one add line (CAPTURE_VIEWS): its File to and Step preset to the page's own list. #}
   {% if capture_line %}{{ add_form(url_for('capture'), 'Add a task…  ( / )', cls='capture', task=True, file_to=capture_line[0], step=capture_line[1]) }}{% endif %}

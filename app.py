@@ -77,7 +77,7 @@ def template_globals():
             "overlays": [] if embed else opened(),
             "open_projects": db.open_projects(conn()),  # every task form's File to (the capture dialog's on every page)
             "app_url": GTD_URL or request.host_url.rstrip("/"), "ai": ai.enabled(),
-            "contexts": db.contexts(conn()), "categories": db.categories(conn()), "filter_ids": [x["id"] for x in chosen_contexts()],
+            "fetched": fetched(), "contexts": all_contexts(), "categories": db.categories(conn()), "filter_ids": [x["id"] for x in chosen_contexts()],
             "context_filter": [x["name"] for x in chosen_contexts()], "hidden_by_filter": g.get("hidden_by_filter", 0),
             "page_counts": db.context_counts(conn(), g.get("page_tasks", ()))}
 
@@ -821,10 +821,20 @@ def tasks_order():
 FILTERED_VIEWS = ("next_view", "waiting", "calendar_view")
 
 
+def all_contexts():
+    """db.contexts(), read once per page: it asks for them several times (Site info, the filter, the menu). A POST
+    reads them afresh, since it may have changed them."""
+    if request.method != "GET":
+        return db.contexts(conn())
+    if "contexts" not in g:
+        g.contexts = db.contexts(conn())
+    return g.contexts
+
+
 def chosen_contexts():
     """The contexts checked, in their order; a deleted one's id means nothing."""
     ids = request.cookies.get("contexts", "").split("-")
-    return [x for x in db.contexts(conn()) if str(x["id"]) in ids]
+    return [x for x in all_contexts() if str(x["id"]) in ids]
 
 
 def filtered(tasks):
