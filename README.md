@@ -30,6 +30,8 @@ To run it on an always-on machine, use gunicorn with one worker (it keeps SQLite
 GTD_DB=/path/to/gtd.db GTD_SECRET=<random string> uv run gunicorn -w 1 --threads 8 -b 127.0.0.1:5005 app:app
 ```
 
+Run it from the checkout: gunicorn reads `gunicorn.conf.py` there, which starts the reminder thread (with `NTFY_URL`).
+
 The app has no login. Reach it only over a private network (Tailscale, a VPN, an SSH tunnel) or put an authenticating proxy in front of it.
 
 `gtd.sh` and `deploy/` are the author's own launcher and server config (a VM named `home` on a Tailscale network). They are examples and won't work unchanged.

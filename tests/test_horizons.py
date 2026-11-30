@@ -3,7 +3,8 @@ import re
 import pytest
 
 import db
-from app import HORIZON_STEPS, app
+from app import app
+from gtd.horizons import HORIZON_STEPS
 from conftest import TODAY, chips, horizon_card, seed
 
 

@@ -7,8 +7,10 @@ from datetime import datetime, timedelta
 import pytest
 
 import db
-import app as app_module
-from app import SERIES_ENTRIES, app, local_input
+import gtd.reminders
+from app import app
+from gtd.core import local_input
+from gtd.tasks import SERIES_ENTRIES
 from conftest import NOW, TODAY, iso, local, seed
 
 
@@ -250,7 +252,7 @@ def test_changing_a_reminder_rearms_it(conn):
 
 
 def test_due_reminders_are_sent_once_and_retried_on_failure(db_conn):
-    from app import send_reminders
+    from gtd.reminders import send_reminders
     due = db.add_task(db_conn, "due", ground=1, remind_at=db.iso(NOW - timedelta(minutes=1)))
     db.add_task(db_conn, "later", ground=1, remind_at=db.iso(NOW + timedelta(minutes=1)))
     db.complete_task(db_conn, db.add_task(db_conn, "done", ground=1, remind_at=db.iso(NOW - timedelta(hours=1))), TODAY)
@@ -270,19 +272,18 @@ def test_due_reminders_are_sent_once_and_retried_on_failure(db_conn):
 def capture_ntfy(monkeypatch, gtd_url="https://home.example.ts.net"):
     """Point ntfy() at a fake urlopen; returns the list each request's URL and JSON body land in."""
     import json
-    import app as app_module
     got = []
 
     def urlopen(req, timeout):
         got.append({"url": req.full_url, "json": json.loads(req.data), "timeout": timeout})
-    monkeypatch.setattr(app_module.urllib.request, "urlopen", urlopen)
-    monkeypatch.setattr(app_module, "NTFY_URL", "http://127.0.0.1:5007/gtd")
-    monkeypatch.setattr(app_module, "GTD_URL", gtd_url)
+    monkeypatch.setattr(gtd.reminders.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(gtd.reminders, "NTFY_URL", "http://127.0.0.1:5007/gtd")
+    monkeypatch.setattr(gtd.reminders, "GTD_URL", gtd_url)
     return got
 
 
 def test_ntfy_publishes_title_context_link_and_buttons(client, conn, monkeypatch):
-    from app import ntfy
+    from gtd.reminders import ntfy
     got = capture_ntfy(monkeypatch)
     pid = db.add_project(conn, "Kitchen")
     tid = db.add_task(conn, "call plumber ☎", project_id=pid, step="next", due_date="2026-10-30",
@@ -301,7 +302,7 @@ def test_ntfy_publishes_title_context_link_and_buttons(client, conn, monkeypatch
 
 
 def test_ntfy_names_h0_and_inbox_and_has_no_buttons_without_an_address(client, conn, monkeypatch):
-    from app import ntfy
+    from gtd.reminders import ntfy
     got = capture_ntfy(monkeypatch, gtd_url="")
     db.add_task(conn, "water plants", ground=1, due_date="2026-10-22", remind_at=db.iso(NOW))
     db.add_task(conn, "stray thought", remind_at=db.iso(NOW))
@@ -313,7 +314,7 @@ def test_ntfy_names_h0_and_inbox_and_has_no_buttons_without_an_address(client, c
 
 
 def test_a_late_reminder_says_when_it_was_due(client, conn, monkeypatch):
-    from app import ntfy
+    from gtd.reminders import ntfy
     got = capture_ntfy(monkeypatch)
     at = datetime(2026, 10, 22, 14, 0).astimezone()
     db.add_task(conn, "on time", remind_at=db.iso(at - timedelta(minutes=1)))
@@ -350,7 +351,7 @@ def test_the_notifications_done_button_completes_the_task(client, conn):
 
 def test_a_rejected_reminder_is_given_up_but_a_server_error_is_retried(db_conn):
     import urllib.error
-    from app import send_reminders
+    from gtd.reminders import send_reminders
     tid = db.add_task(db_conn, "call", ground=1, remind_at=db.iso(NOW))
 
     def http(code):
@@ -427,21 +428,21 @@ def test_the_reminder_thread_uses_the_apps_db_and_skips_the_reloaders_parent(cli
     monkeypatch.setattr(db, "connect", connect)
     monkeypatch.setattr(time, "sleep", lambda s: None)
     with pytest.raises(Stop):
-        app_module.reminder_loop()
+        gtd.reminders.reminder_loop()
     assert opened == [app.config["DB_PATH"]]
     started = []
     monkeypatch.setattr(threading, "Thread", lambda **k: type("T", (), {"start": lambda self: started.append(k["name"])})())
-    monkeypatch.setattr(app_module, "NTFY_URL", "http://ntfy/gtd")
+    monkeypatch.setattr(gtd.reminders, "NTFY_URL", "http://ntfy/gtd")
     monkeypatch.setenv("GTD_DEBUG", "1")
     monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
-    app_module.start_reminders()  # the debug reloader's watcher: its child serves, and sends
+    gtd.reminders.start_reminders()  # the debug reloader's watcher: its child serves, and sends
     assert started == []
     monkeypatch.setenv("WERKZEUG_RUN_MAIN", "true")
-    app_module.start_reminders()
+    gtd.reminders.start_reminders()
     monkeypatch.delenv("GTD_DEBUG")
     monkeypatch.delenv("WERKZEUG_RUN_MAIN")
-    app_module.start_reminders()  # gunicorn
+    gtd.reminders.start_reminders()  # gunicorn
     assert started == ["reminders", "reminders"]
-    monkeypatch.setattr(app_module, "NTFY_URL", None)
-    app_module.start_reminders()
+    monkeypatch.setattr(gtd.reminders, "NTFY_URL", None)
+    gtd.reminders.start_reminders()
     assert len(started) == 2

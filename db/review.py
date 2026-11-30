@@ -77,7 +77,7 @@ def projects_to_review(c):
 
 
 def review_digest(c, today, since, days=14):
-    """The week's facts, for the weekly review's summary (app.py): tasks `done` since `since` (a repeat's latest
+    """The week's facts, for the weekly review's summary (gtd/review.py): tasks `done` since `since` (a repeat's latest
     only) and `done_projects`, what is `overdue`, the `flagged` (⚠) projects, the `waiting` tasks, the `someday`
     ideas up for review, the open dated tasks `ahead` (today to `days` on; not a someday's tickler) and how many
     items the `inbox` holds. Rows, as the review's own steps list them."""

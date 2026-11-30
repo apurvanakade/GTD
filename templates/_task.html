@@ -39,7 +39,7 @@
 {% endmacro %}
 
 {# A Reference item's row (Reference, Search): its title opens the item, then its notes' first line; ↩ on hover sends it
-   back to the inbox as a task (app.reference_to_inbox()), staying on the page. #}
+   back to the inbox as a task (reference_to_inbox() in gtd/lists.py), staying on the page. #}
 {% macro reference_row(r) %}
 <li class="task">
   <a class="title" href="{{ url_for('reference_view', id=r.id) }}">{{ r.title }}</a>
@@ -95,7 +95,7 @@
 {% macro recur_input(value='', step=none) %}
 <span class="date-field">
   <input name="recur" value="{{ value or '' }}" placeholder="weekly, every 2 weeks after done…" aria-label="Repeats"
-    {%- if step in ('someday', 'waiting') %} disabled title="Not while {{ step }}"{% endif %}>
+    {%- if step in NO_REPEAT %} disabled title="Not while {{ step }}"{% endif %}>
   {{ clear_button() }}
 </span>
 {% endmacro %}
@@ -123,7 +123,7 @@
    so as File to changes. `open`: a closed task's page, with no Step and no inbox or Reference to file to.
    `before` (Horizons' kind select) is a column before File to; `link` (the task page's ↗) follows the select. #}
 {% macro filing_fields(selected='', step=none, keep=none, open=True, reference=False, before='', link='') %}
-{%- set allowed = [] if not selected else ['next', 'waiting', 'someday'] if selected == 'h0' else ['next', 'waiting', 'later'] %}
+{%- set allowed = STEPS.inbox if not selected else STEPS.h0 if selected == 'h0' else STEPS.project %}
 <div class="fields filing">
   {%- if before %}<div class="where">{{ before }}</div>{% endif %}
   <label>File to <span class="with-link">{{ project_select(selected, keep=keep, filing=open, reference=reference) }}{{ link }}</span></label>
@@ -152,8 +152,8 @@
 </div>
 {% endmacro %}
 
-{# The drop panel's task targets, in the nav's order: H0 with that step (task_move() in app.py). #}
-{% set task_targets = [('h0', 'Next'), ('waiting', 'Waiting'), ('someday', 'Someday')] %}
+{# The drop panel's task targets, in the nav's order: H0 with that step (TARGETS, task_move() in gtd/tasks.py). #}
+{% set task_targets = TARGETS.items()|selectattr('1.step')|list %}
 
 {# The one project list (db.open_projects(), in the Projects tab's order), as the task dropdown here and as the drop
    panel in project_targets(). It starts with "＋ New project…" (value __new__), which reveals the name box beside
@@ -183,7 +183,7 @@
    (Next, the Projects heading, Reference) goes to its page, a project's opens its overlay. #}
 {% macro project_targets(current=none) %}
 <div class="targets" data-projects="panel"><section class="group"><h3>Tasks (no project)</h3>
-  {% for key, label in task_targets if key != current %}<div class="target" data-project="{{ key }}" title="H0: no project, on purpose"><a href="{{ url_for({'h0': 'next_view'}.get(key, key)) }}" draggable="false">{{ label }}</a></div>{% endfor %}</section>
+  {% for key, target in task_targets if key != current %}<div class="target" data-project="{{ key }}" title="H0: no project, on purpose"><a href="{{ url_for(target.endpoint) }}" draggable="false">{{ target.name }}</a></div>{% endfor %}</section>
 <section class="group"><h3><a href="{{ url_for('projects_view') }}" draggable="false">Projects</a></h3>
   <div class="target new" data-project="__new__">＋ New project…<input name="new_project" placeholder="name, then Enter" aria-label="New project" autocomplete="off"></div>
   {% for p in open_projects if p.id != current %}<div class="target" data-project="{{ p.id }}"><a href="{{ url_for('project_view', id=p.id) }}" draggable="false">{{ p.title }}</a></div>{% endfor %}</section>
@@ -194,7 +194,7 @@
    is where the task is now, in the menu's terms (a project's id; H0's h0, waiting or someday; nothing for an inbox
    item), shown there as the current place. #}
 {% macro file_to_button(t) -%}
-{%- set at = t.project_id if t.project_id else ({'next': 'h0', 'waiting': 'waiting', 'someday': 'someday'}.get(t.step, '') if t.ground and not t.inbox else '') -%}
+{%- set at = t.project_id if t.project_id else (H0_STEPS.get(t.step, '') if t.ground and not t.inbox else '') -%}
 <button type="button" class="file-to" data-at="{{ at }}" aria-haspopup="menu" title="File to…" aria-label="File to">→</button>
 {%- endmacro %}
 
@@ -206,7 +206,7 @@
   <input class="file-filter" placeholder="File to…" aria-label="Filter the places" autocomplete="off">
   <div class="file-list">
     <section><h3>Tasks (no project)</h3>
-      {% for key, label in task_targets %}<button type="button" class="file-target" data-project="{{ key }}">{{ label }}</button>{% endfor %}</section>
+      {% for key, target in task_targets %}<button type="button" class="file-target" data-project="{{ key }}">{{ target.name }}</button>{% endfor %}</section>
     <section><h3>Projects</h3>
       <button type="button" class="file-target new" data-project="__new__">＋ New project…</button>
       <input class="new-name" placeholder="name, then Enter" aria-label="New project" autocomplete="off">
@@ -252,7 +252,7 @@
    "Discrete Math: …"): no label; typing offers the ones used before (static/app.js, body[data-categories]). #}
 {% macro category_input(value='') %}<input name="category" value="{{ value or '' }}" class="category" placeholder="Category" autocomplete="off" aria-label="Category" title="Category">{% endmacro %}
 
-{# The marks an add line's title can end with (split_title() in app.py); shown under task add lines and in capture. #}
+{# The marks an add line's title can end with (split_title() in gtd/forms.py); shown under task add lines and in capture. #}
 {% macro title_marks() %}<p class="hint marks">^fri due · *weekly repeat · !3pm remind · @home context · Math: first, category</p>{% endmacro %}
 
 {# Every page's add line: a title box, then the call block's fields. task=True: a task's, every field shown

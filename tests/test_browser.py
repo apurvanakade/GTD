@@ -12,7 +12,8 @@ from playwright.sync_api import expect
 from werkzeug.serving import make_server
 
 import db
-from app import app, local_input
+from app import app
+from gtd.core import local_input
 from conftest import NOW, TODAY, seed, someday
 
 pytestmark = pytest.mark.browser
