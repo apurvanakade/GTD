@@ -8,9 +8,10 @@
 const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
 // Markers; `hide` ones are only shown while the caret touches their .fmt element (see reveal()).
 const mk = (s, hide) => `<span class="md${hide ? " hide" : ""}">${esc(s)}</span>`;
-// Any scheme://, so obsidian:// links work too, or a path of the app's own (not //host); never javascript: and the like.
+// Any scheme://, so obsidian:// links work too, or a path of the app's own (not //host or /\host, which browsers read
+// as another host); never javascript: and the like.
 const link = (href, text) =>
-  /^([a-z][\w+.-]*:\/\/|mailto:|\/(?!\/))/i.test(href)
+  /^([a-z][\w+.-]*:\/\/|mailto:|\/(?![\/\\]))/i.test(href)
     ? `<a href="${esc(href).replace(/"/g, "&quot;")}">${esc(text)}</a>`
     : esc(text);
 

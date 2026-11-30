@@ -926,8 +926,8 @@ def test_notes_render_markdown_and_save_what_you_typed(page, live, conn):
         page.locator("input.big").focus()  # leaving the notes saves them
     assert db.get_reference(conn, pid)["notes"].replace("\r\n", "\n") == \
         "# Head\nsee **bold** and https://example.com\n- *new* linen"
-    # A record's link: a plain click places the caret, ⌘/Ctrl-click opens its overlay. A //host link isn't one.
-    db.update_reference(conn, pid, notes="see [tiles](/tasks/1) not [far](//example.com)")
+    # A record's link: a plain click places the caret, ⌘/Ctrl-click opens its overlay. A //host or /\\host link isn't one.
+    db.update_reference(conn, pid, notes="see [tiles](/tasks/1) not [far](//example.com) [nor](/\\example.com)")
     page.goto(live + f"/reference?reference={pid}")
     frame = page.frame_locator("dialog.overlay iframe")
     link = frame.locator(".md-editor a")
@@ -997,6 +997,27 @@ def test_title_and_notes_save_themselves(page, live, conn):
                            "document.querySelector('textarea[name=notes]').value.endsWith('gh')")
     page.wait_for_timeout(300)
     assert db.get_reference(conn, pid)["notes"] == "abcdefgh" and len(sent) == 2
+    # Leaving the page meanwhile, it can't wait: what's typed since goes at once, based on the text on its way.
+    held.clear()
+    page.unroute("**/autosave/**")
+    page.route("**/autosave/**", lambda route: held.append(route) if route.request.method == "POST" else route.continue_())
+    page.locator(".md-editor").click()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type("x")
+    page.locator("form[data-autosave] input[name=title]").focus()
+    page.wait_for_function("document.querySelector('.autosave').textContent === 'Saving…'")
+    page.locator(".md-editor").click()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type("y")
+    page.evaluate("dispatchEvent(new Event('pagehide'))")
+    page.wait_for_timeout(300)
+    assert len(held) == 2 and "base_notes=abcdefghx&" in held[1].request.post_data + "&"
+    for route in held:
+        route.continue_()
+        page.wait_for_timeout(200)
+    page.unroute("**/autosave/**")
+    page.wait_for_timeout(300)
+    assert db.get_reference(conn, pid)["notes"] == "abcdefghxy"
     # Refused for good (the item was deleted meanwhile): it says so and stops, so an overlay can close.
     page.evaluate("delete document.hidden")
     conn.execute("DELETE FROM reference WHERE id = ?", (pid,))
