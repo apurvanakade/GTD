@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_task.html" import row, reference_row with context %}
+{% from "_task.html" import row, row_shell, reference_row with context %}
 {% block title %}Search{% endblock %}
 {% block heading %}<h1>Search{% if q %} <small>“{{ q }}”</small>{% endif %}</h1>{% endblock %}
 {% block body %}
@@ -10,7 +10,7 @@
 <h2>Projects</h2>
 <ul class="tasks">
   {% for p in r.projects %}
-  <li class="task"><a class="title" href="{{ url_for('project_view', id=p.id) }}">{{ p.title }}</a>{% if p.state != 'open' %}<span class="meta">{{ p.state }}</span>{% endif %}</li>
+  {{ row_shell(url_for('project_view', id=p.id), p.title, p.state if p.state != 'open') }}
   {% endfor %}
 </ul>
 {% endif %}
@@ -30,7 +30,7 @@
 <h2>Horizons</h2>
 <ul class="tasks">
   {% for h in r.horizons %}
-  <li class="task"><a class="title" href="{{ horizon_url(h) }}">{{ h.title }}</a><span class="meta">{{ h.level }}</span></li>
+  {{ row_shell(horizon_url(h), h.title, h.level) }}
   {% endfor %}
 </ul>
 {% endif %}

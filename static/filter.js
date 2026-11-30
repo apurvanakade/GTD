@@ -62,10 +62,8 @@ import {contextName, sameName} from './fields.js';
     saveFilter();
     applyFilter().then(() => { if (menu.matches(':popover-open')) place(); });
   };
-  let wasOpen = false;  // light dismiss closes it before the chip's click, so the press notes it was open
-  document.addEventListener('pointerdown', e => { wasOpen = !!menu?.matches(':popover-open') && !!e.target.closest?.('.ctx-open'); }, true);
   const openMenu = () => {
-    if (!menu || wasOpen) { wasOpen = false; return; }
+    if (!menu) return;
     if (menu.matches(':popover-open')) return menu.hidePopover();
     menu.showPopover();
     place();
@@ -90,8 +88,10 @@ import {contextName, sameName} from './fields.js';
     });
     ['resize', 'scroll'].forEach(k => addEventListener(k, () => { if (menu.matches(':popover-open')) place(); }, {passive: true}));
   }
+  // The chip is the menu's popovertarget, so a press on it doesn't light-dismiss the open menu and its click closes it
+  // natively; a click opening it is left to openMenu(), which places it and focuses a context.
   document.addEventListener('click', e => {
-    if (e.target.closest('.ctx-open')) openMenu();
+    if (e.target.closest('.ctx-open') && !menu?.matches(':popover-open')) { e.preventDefault(); openMenu(); }
     if (e.target.closest('.ctx-filter .ctx-clear')) clearFilter();
   });
   // @ opens it, from the page (not while typing or with a dialog open: the go-keys' rules).

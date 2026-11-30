@@ -10,6 +10,28 @@ document.addEventListener('submit', e => {
   e.preventDefault();
   document.activeElement?.blur();
 });
+// An add line (add_form() in _task.html) is in use while anything is typed or picked in it, or while a press on its
+// fields is under way (the press may take focus from the title first): .in-use, which with :focus-within shows its
+// fields and ⏎ (style.css). Set as it's typed in, picked in, pressed and reset, and as the page is shown (the browser
+// may have restored what was typed).
+let pressed = null;
+const inUse = f => f.classList.toggle('in-use', f === pressed || !!f.querySelector('.contexts :checked')
+  || [...f.querySelectorAll('input[name=title], input[name=category], textarea')].some(b => b.value));
+const addLine = e => e.target.closest?.('form.add');
+['input', 'change'].forEach(k => document.addEventListener(k, e => { const f = addLine(e); if (f) inUse(f); }));
+document.addEventListener('reset', e => { const f = addLine(e); if (f) setTimeout(() => inUse(f)); });
+document.addEventListener('pointerdown', e => {
+  pressed = e.target.closest?.('form.add > :is(.add-more, .task-fields)')?.parentElement ?? null;
+  if (pressed) inUse(pressed);
+}, true);
+['pointerup', 'pointercancel'].forEach(k => document.addEventListener(k, () => {
+  const f = pressed;
+  pressed = null;
+  if (f) inUse(f);
+}, true));
+const allInUse = () => document.querySelectorAll('form.add').forEach(inUse);
+allInUse();
+addEventListener('pageshow', allInUse);
 // A task add form's File to and Step (filing_fields() in _task.html): Step offers only what File to allows, as the
 // server renders it: a project's next, waiting, later; H0's next, waiting, someday; none for the inbox (or a new
 // one's "＋ New…", a project). A changed kind takes the step a move would (db._fit_step()): waiting stays, someday

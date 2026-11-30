@@ -103,7 +103,7 @@
 </dialog>
 {#- The context menu, on a filtered page: the chip's (and @'s) quick filter, a popover under the chip, so the list stays
     in view as it thins. A word turns its context on or off at once, as Site info's ticks do (static/filter.js). #}
-{% if filtered_view and contexts %}<div class="ctx-menu" popover role="menu" aria-label="Filter by context">
+{% if filtered_view and contexts %}<div class="ctx-menu" id="ctx-menu" popover role="menu" aria-label="Filter by context">
   {% for x in contexts %}<button type="button" class="ctx-pick" role="menuitemcheckbox" data-id="{{ x.id }}" aria-checked="{{ 'true' if x.id in filter_ids else 'false' }}"><kbd>{{ loop.index if loop.index < 10 }}</kbd><span class="name">@{{ x.name }}</span><span class="count" title="On this page">{{ page_counts.get(x.id, '') }}</span></button>
   {% endfor %}<button type="button" class="ctx-all"{% if not filter_ids %} hidden{% endif %}><kbd>0</kbd><span class="name">Show all</span></button>
 </div>{% endif %}
@@ -126,9 +126,8 @@
 <main>
   {#- The task lists' one add line (CAPTURE_VIEWS): its File to and Step preset to the page's own list. #}
   {% if capture_line %}{{ add_form(url_for('capture'), 'Add a task…  ( / )', cls='capture', task=True, file_to=capture_line[0], step=capture_line[1]) }}{% endif %}
-  {# Every page: an optional link up, the heading with its few actions, then the page (add line, list). #}
+  {# Every page: the heading with its few actions, then the page (add line, list). #}
   <header class="page">
-    {% block crumb %}{% endblock %}
     <div class="head">{% block heading %}<h1>{{ self.title() }}</h1>{% endblock %}<span class="actions">{% block actions %}{% endblock %}</span></div>
   </header>
   {% block body %}{% endblock %}

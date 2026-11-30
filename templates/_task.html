@@ -6,8 +6,7 @@
 <li class="task{% if t.due_date and t.due_date < today and not closed %} overdue{% endif %}" data-id="{{ t.id }}"{% if pinned %} data-pinned{% endif %}>
   {% if pinned %}<span class="grip" title="Drag to reorder next actions" aria-hidden="true">⠿</span>
   {% elif grip and not closed %}<span class="grip" title="Drag to reorder{% if project %}, or onto a project{% endif %}" aria-hidden="true">⠿</span>{% endif %}
-  {% if t.state == 'done' %}<span class="check" title="Done" aria-hidden="true">✓</span>
-  {% elif t.state == 'abandoned' %}<span class="check" title="Abandoned" aria-hidden="true">✕</span>
+  {% if closed %}{{ closed_mark(t.state) }}
   {% else %}<form method="post" action="{{ url_for('complete', id=t.id) }}" class="done"><button title="Done" aria-label="Mark done"></button></form>{% endif %}
   {# The project follows the title, in the same text flow; the meta column keeps only step, date and repeat. #}
   <span class="name"><a class="title" href="{{ url_for('task_view', id=t.id) }}">{{ t.label }}</a>
@@ -17,13 +16,9 @@
   <span class="meta">
     {# On a project page (project=False) every step is named; elsewhere only a later one stands out. #}
     {% if not project and t.project_id and not closed %}<span class="step">{{ t.step }}</span>{% elif t.step == 'later' and not closed %}<span>{{ t.step }}</span>{% endif %}
-    {# The date and repeat slots are always there, empty when unused, so the columns line up down the list. #}
-    {% if closed and t.completed_at %}<span class="date" title="{{ 'Completed' if t.state == 'done' else 'Abandoned' }}">{{ t.completed_at|local_date }}</span>
-    {% else %}<span class="date">{{ t.due_date if t.due_date and not closed }}</span>{% endif %}
-    <span class="recur"{% if t.recur %} title="{{ t.recur }}"{% endif %}>{{ '↻' if t.recur }}</span>
-    {# A reminder still to come; always shown, unlike the date, since reminders are few and time-sensitive. #}
-    {% if t.remind_at and not t.reminded_at and not closed %}<span class="remind" title="Reminder {{ t.remind_at|local_minute }}">🔔</span>
-    {%- else %}<span class="remind"></span>{% endif %}
+    {% if closed and t.completed_at %}{{ slots(t.completed_at|local_date, 'Completed' if t.state == 'done' else 'Abandoned', t.recur) }}
+    {%- else %}{{ slots(t.due_date if t.due_date and not closed, recur=t.recur,
+                        remind=t.remind_at|local_minute if t.remind_at and not t.reminded_at and not closed) }}{% endif %}
   </span>
   {# → files it from the row, as its page's File to does (file_to_button()). #}
   {% if not closed %}{{ file_to_button(t) }}{% endif %}
@@ -38,20 +33,37 @@
 </li>
 {% endmacro %}
 
+{# A plain row (closed_project(), reference_row(), Search's projects and horizons, Horizons' vision lines): `lead`, the
+   title opening its record, then `meta` (if any) and what the call block adds. #}
+{% macro row_shell(href, title, meta=none, lead='') -%}
+<li class="task">{{ lead }}<a class="title" href="{{ href }}">{{ title }}</a>{% if meta is defined and meta is not none %}<span class="meta">{{ meta }}</span>{% endif %}
+  {%- if caller is defined %}{{ caller() }}{% endif %}</li>
+{%- endmacro %}
+
 {# A Reference item's row (Reference, Search): its title opens the item, then its notes' first line; ↩ on hover sends it
    back to the inbox as a task (reference_to_inbox() in gtd/lists.py), staying on the page. #}
 {% macro reference_row(r) %}
-<li class="task">
-  <a class="title" href="{{ url_for('reference_view', id=r.id) }}">{{ r.title }}</a>
-  {% if r.notes %}<span class="meta">{{ r.notes.splitlines()[0]|truncate(70) }}</span>{% endif %}
+{% call row_shell(url_for('reference_view', id=r.id), r.title, r.notes.splitlines()[0]|truncate(70) if r.notes) %}
   <form method="post" action="{{ url_for('reference_to_inbox', id=r.id) }}" class="to-inbox"><button title="Needs action: back to the inbox as a task" aria-label="Send to inbox">↩</button></form>
-</li>
+{% endcall %}
 {% endmacro %}
 
-{# A done or abandoned project's row (Done, Projects' completed): ✓ or ✕ as a task row has, its date and Revive. #}
+{# A closed row's ✓ or ✕ (row(), closed_project()), in the tick-off's place. #}
+{% macro closed_mark(state) %}<span class="check" title="{{ 'Done' if state == 'done' else 'Abandoned' }}" aria-hidden="true">{{ '✓' if state == 'done' else '✕' }}</span>{% endmacro %}
+
+{# A row's date, repeat and reminder slots (row(), closed_project()): always there, empty when unused, so the columns
+   line up down the list. `remind`: a reminder still to come (its local time); always shown, unlike the date, since
+   reminders are few and time-sensitive. #}
+{% macro slots(date='', date_title='', recur='', remind='') -%}
+<span class="date"{% if date_title %} title="{{ date_title }}"{% endif %}>{{ date or '' }}</span>
+<span class="recur"{% if recur %} title="{{ recur }}"{% endif %}>{{ '↻' if recur }}</span>
+{%- if remind %}<span class="remind" title="Reminder {{ remind }}">🔔</span>{% else %}<span class="remind"></span>{% endif %}
+{%- endmacro %}
+
+{# A done or abandoned project's row (Done, Projects' completed): row()'s ✓ or ✕ and slots, its date and Revive. #}
 {% macro closed_project(p) %}
-<li class="task"><span class="check" title="{{ 'Done' if p.state == 'done' else 'Abandoned' }}" aria-hidden="true">{{ '✓' if p.state == 'done' else '✕' }}</span><a class="title" href="{{ url_for('project_view', id=p.id) }}">{{ p.title }}</a><span class="meta"><span class="date">{{ p.completed_at|local_date if p.completed_at }}</span><span class="recur"></span><span class="remind"></span></span>
-  <form method="post" action="{{ url_for('project_revive', id=p.id) }}" class="row-btn"><button title="Back to Projects, with its steps">Revive</button></form></li>
+{% call row_shell(url_for('project_view', id=p.id), p.title, slots(p.completed_at|local_date if p.completed_at), lead=closed_mark(p.state)) %}
+  <form method="post" action="{{ url_for('project_revive', id=p.id) }}" class="row-btn"><button title="Back to Projects, with its steps">Revive</button></form>{% endcall %}
 {% endmacro %}
 
 {# A task list (Inbox, Waiting, Someday), dragged by ⠿ to reorder (/tasks/order) or onto the drop panel. #}
@@ -61,9 +73,10 @@
 {% macro nothing_here() %}<ul class="tasks"><li class="empty">Nothing in this context.</li></ul>{% endmacro %}
 
 {# The filtered lists' header (the working lists only): what the context filter is showing, or a quiet @ with none; a
-   click (or the @ key) opens the context menu under it (base.html), × clears it (static/filter.js). Always there: it
+   click (or the @ key) opens the context menu under it (base.html, #ctx-menu: the chip is its popovertarget), × clears
+   it (static/filter.js). Always there: it
    marks the page as one the filter thins, so a change redraws it. #}
-{% macro context_chip() %}<span class="ctx-filter" data-filtered>{% if context_filter %}<button type="button" class="ctx-open" aria-haspopup="menu" title="{{ hidden_by_filter }} hidden: change the filter ( @ )">{% for n in context_filter %}@{{ n }}{{ ' ' if not loop.last }}{% endfor %}</button><button type="button" class="ctx-clear icon" title="Show every context" aria-label="Show every context">×</button>{% elif contexts %}<button type="button" class="ctx-open idle" aria-haspopup="menu" title="Filter by context ( @ )" aria-label="Filter by context">@</button>{% endif %}</span>{% endmacro %}
+{% macro context_chip() %}<span class="ctx-filter" data-filtered>{% if context_filter %}<button type="button" class="ctx-open" popovertarget="ctx-menu" aria-haspopup="menu" title="{{ hidden_by_filter }} hidden: change the filter ( @ )">{% for n in context_filter %}@{{ n }}{{ ' ' if not loop.last }}{% endfor %}</button><button type="button" class="ctx-clear icon" title="Show every context" aria-label="Show every context">×</button>{% elif contexts %}<button type="button" class="ctx-open idle" popovertarget="ctx-menu" aria-haspopup="menu" title="Filter by context ( @ )" aria-label="Filter by context">@</button>{% endif %}</span>{% endmacro %}
 
 {# A project row's ▸ and the open steps it folds out (static/lists.js toggles them): a title opens its task, and its ⠿
    drags it to the drop panel (move.js), as a task list's row. #}
@@ -156,7 +169,7 @@
 {% set task_targets = TARGETS.items()|selectattr('1.step')|list %}
 
 {# The one project list (db.open_projects(), in the Projects tab's order), as the task dropdown here and as the drop
-   panel in project_targets(). It starts with "＋ New project…" (value __new__), which reveals the name box beside
+   panel in places(). It starts with "＋ New project…" (value __new__), which reveals the name box beside
    it, in CSS; the server ignores it without a name. `keep` (a
    task of a done or abandoned project, which no list offers, or that project's own add line) keeps its project
    selectable, so saving the task leaves it there and a step added there lands in it.
@@ -178,43 +191,46 @@
 <input name="new_project" placeholder="new project" aria-label="New project" size="14">
 {% endmacro %}
 
-{# The drop panel's targets, as the nav: the task tabs, the open projects, then Reference; `current` (a project id,
-   'waiting' or 'someday') is where the page's tasks already are, so it isn't offered. Every name is a link: a tab's
-   (Next, the Projects heading, Reference) goes to its page, a project's opens its overlay. #}
-{% macro project_targets(current=none) %}
-<div class="targets" data-projects="panel"><section class="group"><h3>Tasks (no project)</h3>
-  {% for key, target in task_targets if key != current %}<div class="target" data-project="{{ key }}" title="H0: no project, on purpose"><a href="{{ url_for(target.endpoint) }}" draggable="false">{{ target.name }}</a></div>{% endfor %}</section>
-<section class="group"><h3><a href="{{ url_for('projects_view') }}" draggable="false">Projects</a></h3>
-  <div class="target new" data-project="__new__">＋ New project…<input name="new_project" placeholder="name, then Enter" aria-label="New project" autocomplete="off"></div>
-  {% for p in open_projects if p.id != current %}<div class="target" data-project="{{ p.id }}"><a href="{{ url_for('project_view', id=p.id) }}" draggable="false">{{ p.title }}</a></div>{% endfor %}</section>
-<div class="target" data-project="reference" title="Not actionable: keep it as a reference item"><a href="{{ url_for('reference') }}" draggable="false">Reference</a></div></div>
+{# The places to file a task to, in the nav's order: the task tabs (task_targets), the open projects headed by "＋ New
+   project…", then Reference. kind='panel': the drop panel's (move_panel(), static/move.js), leaving out `current` (a
+   project id, 'waiting' or 'someday': where the page's tasks already are); every name is a link: a tab's (Next, the
+   Projects heading, Reference) goes to its page, a project's opens its overlay. kind='menu': the File to menu
+   (/tasks/file-to, fetched by static/filemenu.js), buttons under a box filtering them as you type; a pick files the
+   task as a drop there does (/tasks/move); no links: a name here only files. #}
+{% macro places(kind, current=none) %}
+{%- set menu = kind == 'menu' %}
+{%- if menu %}
+<div class="file-menu-body" data-move="{{ url_for('task_move') }}">
+  <input class="file-filter" placeholder="File to…" aria-label="Filter the places" autocomplete="off">
+  <div class="file-list">
+{%- else %}
+<div class="targets" data-projects="panel">{% endif %}
+<section{% if not menu %} class="group"{% endif %}><h3>Tasks (no project)</h3>
+  {% for key, target in task_targets if key != current %}{{ place(menu, key, target.name, url_for(target.endpoint), none if menu else 'H0: no project, on purpose') }}{% endfor %}</section>
+<section{% if not menu %} class="group"{% endif %}><h3>{% if menu %}Projects{% else %}<a href="{{ url_for('projects_view') }}" draggable="false">Projects</a>{% endif %}</h3>
+  {% if menu %}<button type="button" class="file-target new" data-project="__new__">＋ New project…</button>
+  <input class="new-name" placeholder="name, then Enter" aria-label="New project" autocomplete="off">
+  {%- else %}<div class="target new" data-project="__new__">＋ New project…<input name="new_project" placeholder="name, then Enter" aria-label="New project" autocomplete="off"></div>{% endif %}
+  {% for p in open_projects if p.id != current %}{{ place(menu, p.id, p.title, url_for('project_view', id=p.id)) }}{% endfor %}</section>
+{% if menu %}<section>{% endif %}{{ place(menu, 'reference', 'Reference', url_for('reference'), 'Not actionable: keep it as a reference item') }}{% if menu %}</section>
+  </div>{% endif %}
+</div>
 {% endmacro %}
+{% macro place(menu, key, name, href, title=none) -%}
+{%- if menu %}<button type="button" class="file-target" data-project="{{ key }}"{% if title %} title="{{ title }}"{% endif %}>{{ name }}</button>
+{%- else %}<div class="target" data-project="{{ key }}"{% if title %} title="{{ title }}"{% endif %}><a href="{{ href }}" draggable="false">{{ name }}</a></div>{% endif %}
+{%- endmacro %}
 
-{# An open task row's → (row(), peek_steps()): opens the File to menu (file_menu(), static/filemenu.js) under it. `data-at`
+{# An open task row's → (row(), peek_steps()): opens the File to menu (places('menu'), static/filemenu.js's #file-menu,
+   whose popovertarget it is) under it. `data-at`
    is where the task is now, in the menu's terms (a project's id; H0's h0, waiting or someday; nothing for an inbox
    item), shown there as the current place. #}
 {% macro file_to_button(t) -%}
 {%- set at = t.project_id if t.project_id else (H0_STEPS.get(t.step, '') if t.ground and not t.inbox else '') -%}
-<button type="button" class="file-to" data-at="{{ at }}" aria-haspopup="menu" title="File to…" aria-label="File to">→</button>
+<button type="button" class="file-to" data-at="{{ at }}" popovertarget="file-menu" aria-haspopup="menu" title="File to…" aria-label="File to">→</button>
 {%- endmacro %}
 
-{# The File to menu (/tasks/file-to, fetched by static/filemenu.js): the drop panel's places (task_targets, the open
-   projects with "＋ New project…", Reference) as buttons, under a box filtering them as you type. A
-   pick files the task as a drop there does (/tasks/move). No links: a name here only files. #}
-{% macro file_menu() %}
-<div class="file-menu-body" data-move="{{ url_for('task_move') }}">
-  <input class="file-filter" placeholder="File to…" aria-label="Filter the places" autocomplete="off">
-  <div class="file-list">
-    <section><h3>Tasks (no project)</h3>
-      {% for key, target in task_targets %}<button type="button" class="file-target" data-project="{{ key }}">{{ target.name }}</button>{% endfor %}</section>
-    <section><h3>Projects</h3>
-      <button type="button" class="file-target new" data-project="__new__">＋ New project…</button>
-      <input class="new-name" placeholder="name, then Enter" aria-label="New project" autocomplete="off">
-      {% for p in open_projects %}<button type="button" class="file-target" data-project="{{ p.id }}">{{ p.title }}</button>{% endfor %}</section>
-    <section><button type="button" class="file-target" data-project="reference" title="Not actionable: keep it as a reference item">Reference</button></section>
-  </div>
-</div>
-{% endmacro %}
+
 
 {# The drop panel of every task list and the Projects tab (static/move.js): it slides in while an open row (or a project
    card's folded-out step) is dragged, or stays while pinned by the header's File to button (pin_button()); dropping a
@@ -224,7 +240,7 @@
 {% macro pin_button() %}<button type="button" class="pin-panel" aria-pressed="false" title="Keep the places to file to open">File to</button>{% endmacro %}
 {% macro move_panel(current=none, reload=False, stays=none) %}
 <aside class="drop-panel" data-move="{{ url_for('task_move') }}"{% if reload %} data-reload{% endif %}{% if stays %} data-stays="{{ stays }}"{% endif %}>
-  <button type="button" class="unpin" title="Hide the panel" aria-label="Hide the panel">✕</button>{{ project_targets(current) }}</aside>
+  <button type="button" class="unpin" title="Hide the panel" aria-label="Hide the panel">✕</button>{{ places('panel', current) }}</aside>
 <script type="module" src="{{ js_url('move.js') }}"></script>
 {% endmacro %}
 

@@ -7,6 +7,9 @@
   --danger: light-dark(#b91c1c, #f87171); --good: light-dark(#16a34a, #4ade80);
   /* Type scale: body text 1rem; every list row --fs-m; meta, hints and small controls --fs-s; tags and counts --fs-xs. */
   --fs-xs: .75rem; --fs-s: .8125rem; --fs-m: .9rem;
+  --nav-h: 0px;  /* the nav's height, which misc.js keeps set (the review's sticky step list sits under it) */
+  /* An area's balance: a track green at balanced, red toward too little and too much. */
+  --balance: linear-gradient(90deg, color-mix(in srgb, var(--danger) 55%, var(--line)), color-mix(in srgb, var(--good) 55%, var(--line)) 50%, color-mix(in srgb, var(--danger) 55%, var(--line)));
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
@@ -167,7 +170,6 @@ button:hover, .button:hover { color: var(--fg); background: var(--soft); }
 .big:focus, .outcome :is(input, textarea):focus { border-color: var(--accent); }
 /* A project's desired outcome: the title's subtitle, muted until edited. */
 .outcome :is(input, textarea):not(:focus) { color: var(--muted); }
-.end { margin-left: auto; }
 
 /* Top bar: + capture, search. Identical on every page. */
 .bar { display: flex; gap: 6px; align-items: center; }
@@ -184,23 +186,19 @@ button:hover, .button:hover { color: var(--fg); background: var(--soft); }
 .task-fields { flex: 1 0 100%; margin-top: 8px; }
 .add .task-fields { margin-top: 0; padding-left: 28px; }
 .task-fields .md-wrap { margin-bottom: 1.4em; }  /* room for its toolbar, as the task page's autosave line gives */
-/* As the task page's: File to (wide) and Step; then due, repeats, remind. Horizons' kind comes before File to. */
-.task-fields .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; }
+/* The grid as the task page's (.fields, below); Horizons' kind comes before File to, which then takes one column. */
 .task-fields .fields.filing { margin-bottom: 6px; }
-.task-fields .fields > label:has(.with-link) { grid-column: span 2; }
 .task-fields .fields:has(.where) > label:has(.with-link) { grid-column: auto; }
-.task-fields .with-link { display: flex; gap: 8px; margin-top: 4px; }
-.task-fields .with-link select { flex: 1 1 auto; min-width: 0; width: auto; }
-.task-fields .with-link select:has(option[value="__new__"]:checked) + input { display: block; flex: 1 1 auto; min-width: 0; }
+.task-fields .with-link { gap: 8px; margin-top: 4px; }
+.task-fields .with-link select { width: auto; }
+.task-fields .with-link input { flex: 1 1 auto; min-width: 0; }
 .task-fields label > select { display: block; width: 100%; margin-top: 4px; }
-@media (max-width: 600px) { .task-fields .fields { grid-template-columns: minmax(0, 1fr); } .task-fields .fields > label:has(.with-link) { grid-column: auto; } }
 body.embed main .task-fields :is(input:not([type=checkbox]):not([name=new_context]), .md-editor) { border-color: var(--line); }  /* boxes to fill, unlike a record's quiet fields */
 .task-fields label { display: block; margin: 0 0 4px; color: var(--muted); font-size: var(--fs-m); }
 .task-fields label .date-field { margin-top: 4px; }
 .task-fields label > input { margin-top: 4px; }
 .task-fields .where :is(select, input) { display: block; width: 100%; margin-top: 4px; }
-.task-fields .where select:not(:has(option[value="__new__"]:checked)) + input { display: none; }
-.task-fields .hint.when { display: block; min-height: 1.45em; font-size: var(--fs-s); }  /* its own line, kept: a reading arriving doesn't move the form */
+.task-fields .hint.when { font-size: var(--fs-s); }
 .task-fields .contexts { margin: 0; }  /* a row of its own: it grows with every context */
 .task-fields .marks { margin: 6px 0 0; font-size: var(--fs-s); }
 .capture-dialog, .day-dialog { width: min(640px, calc(100vw - 32px)); }
@@ -310,7 +308,6 @@ body:has(> .running-timer) { padding-bottom: 88px; }
 
 /* Every page: header (back link, heading, actions), add line, list. */
 header.page { margin: 24px 0 14px; }
-header.page .crumb { margin: 0 0 4px; color: var(--muted); font-size: var(--fs-m); display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 /* A task page's timer, on its title line: a ghost button like ✓ and ✕ beside it. */
 .task-timer { display: inline-flex; gap: 8px; align-items: center; margin: 0 6px; }
 .task-timer .clock { font: var(--fs-s) ui-monospace, monospace; font-variant-numeric: tabular-nums; color: var(--fg); }
@@ -324,7 +321,8 @@ header.page .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: ce
 .seg a:hover { color: var(--fg); background: var(--soft); }
 .seg a[aria-current] { color: var(--fg); background: var(--soft); font-weight: 600; }
 
-/* The add line: a framed title box; its fields (and ⏎) show while it's in use: focused, or anything typed or picked. */
+/* The add line: a framed title box; its fields (and ⏎) show while it's focused or in use (.in-use, static/fields.js:
+   anything typed or picked, or a press on its fields under way). */
 .add {
   display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 24px; padding: 6px 10px;
   background: var(--card); border: 1px solid var(--muted); border-radius: 10px;
@@ -338,7 +336,7 @@ input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add input.category { padding: 6px 10px; }  /* as tall as the title box beside it */
 /* An idle add line shows no empty category box: it folds to nothing (still focusable: Shift+Tab from the title
    reaches it) and opens once the line is in use (the rules below). The negative margin takes back the flex gap. */
-.add:not(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) input.category {
+.add:not(:focus-within, .in-use) input.category {
   flex-basis: 0; width: 0; padding: 0; border-width: 0; margin-right: -8px;
 }
 .title-pair { display: flex; gap: 8px; margin: 0; }
@@ -350,17 +348,15 @@ input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add .add-more { flex: 1 0 100%; display: none; flex-wrap: wrap; gap: 8px; align-items: center; padding-left: 28px; }
 .add .add-more > * { flex: 0 1 160px; width: auto; min-width: 0; }
 .add .task-fields { display: none; }
-.add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) > .primary { visibility: visible; }
-.add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .add-more { display: flex; }
-.add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .task-fields { display: block; }
+.add:is(:focus-within, .in-use) > .primary { visibility: visible; }
+.add:is(:focus-within, .in-use) .add-more { display: flex; }
+.add:is(:focus-within, .in-use) .task-fields { display: block; }
 /* Smart add (static/smartadd.js): a row just added, while its title is being read. */
 .task.reading .name, .cal a.ev.reading { animation: reading .9s ease-in-out infinite alternate; }
 @keyframes reading { to { opacity: .45; } }
 
-/* Picking "＋ New…" reveals the name box next to the select. */
-input[name="new_project"] { display: none; }
-select:has(option[value="__new__"]:checked) + input { display: block; }
-.add select:has(option[value="__new__"]:checked) + input, .row select:has(option[value="__new__"]:checked) + input { display: inline-block; }
+/* project_select()'s name box shows beside the select only while "＋ New project…" is picked. */
+select:not(:has(option[value="__new__"]:checked)) + input[name="new_project"] { display: none; }
 
 /* Every task list: the projects to drop dragged rows on, slid in from the right while dragging, or pinned open by the
    header's File to button (pinned on <html> from base.html's <head>, so a pinned panel is there from the first paint). It floats over the page, which never moves. Grouped like the project dropdown's optgroups. */
@@ -428,20 +424,21 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 .project textarea, .project .md-editor { background: transparent; border-color: transparent; }
 .project textarea:focus, .project .md-editor:focus { border-color: var(--line); }
 .project textarea { field-sizing: content; min-height: 2.6em; }
-/* A task's fields: a compact grid under its notes, each saved when changed. */
-.edit .fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; margin-top: 6px; }  /* project, step; then due, repeats, remind */
-.edit .fields > label:has(.with-link) { grid-column: span 2; }  /* the project, wider than the step */
-.edit .with-link { display: flex; gap: 6px; align-items: center; }
-.edit .fields .hint.when { display: block; min-height: 1.45em; }  /* its own line, kept empty: a reading arriving later doesn't move the page */
-.edit .with-link select { flex: 1 1 auto; min-width: 0; }
+/* A task's fields (filing_fields(), task_fields(), task.html), on its page under its notes, each saved when changed, and
+   on every add form: a compact grid of File to (wide) and Step, then due, repeats, remind; one per line on a phone. */
+.fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 20px; }
+.fields > label:has(.with-link) { grid-column: span 2; }  /* the project, wider than the step */
+.fields .hint.when { display: block; min-height: 1.45em; }  /* its own line, kept empty: a reading arriving later doesn't move the page */
+.with-link { display: flex; }
+.with-link select { flex: 1 1 auto; min-width: 0; }
+.edit .fields { margin-top: 6px; }
+.edit .with-link { gap: 6px; align-items: center; }
 /* ↗ to the task's project: a filled accent chip, so it's seen at a glance. */
 .edit .open-project { flex: none; display: inline-grid; place-items: center; width: 2em; height: 2em; border-radius: 8px;
   font-size: 1.1rem; font-weight: 600; text-decoration: none; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); }
 .edit .open-project:hover { background: var(--accent); color: var(--accent-fg); }
 .edit label { display: block; margin: 8px 0; color: var(--muted); font-size: var(--fs-m); }
 .edit label input, .edit label select { display: block; width: 100%; margin-top: 4px; color: var(--fg); font-size: 1rem; }
-.edit label input[name="new_project"] { display: none; }
-.edit label select:has(option[value="__new__"]:checked) + input { display: block; }
 /* Rows: every list (tasks, projects, reference, horizons) is the same plain row, one height, no boxes or dividers. */
 .tasks { list-style: none; margin: 0; padding: 0; font-size: var(--fs-m); }
 .task { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; padding: 4px 6px; border-radius: 6px; }
@@ -521,14 +518,17 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 .done button:hover { border-color: var(--accent); background: var(--accent); }
 .task .peek { width: 1.2em; padding: 0; line-height: 20px; color: var(--muted); }
 .peek-all, .tickled-toggle, .pin-panel { font-size: var(--fs-s); }
-.task .steps { display: none; flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 calc(1.2em + 10px); }
-.task.open .steps { display: block; margin-top: 2px; }
-/* The fold-out slides open and shut (height to auto, then display), fading as it goes; clipped with room for a step's tint (its -6px margin) and focus ring. */
+/* A project row's fold-out (peek_steps()) slides open and shut (height to auto, then display), fading as it goes;
+   clipped with room for a step's tint (its -6px margin) and focus ring. */
 .task .steps {
+  display: none; flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 0 calc(1.2em + 10px);
   height: 0; opacity: 0; overflow: clip; overflow-clip-margin: 6px; interpolate-size: allow-keywords;
   transition: height .2s ease-in, opacity .2s ease-in, margin-top .2s ease-in, display .2s allow-discrete;
 }
-.task.open .steps { height: auto; opacity: 1; transition-duration: .32s; transition-timing-function: cubic-bezier(.2, .7, .2, 1); }
+.task.open .steps {
+  display: block; margin-top: 2px; height: auto; opacity: 1;
+  transition-duration: .32s; transition-timing-function: cubic-bezier(.2, .7, .2, 1);
+}
 @starting-style { .task.open .steps { height: 0; opacity: 0; margin-top: 0; } }
 /* Each step drops in a little after the one above (sibling-index(); where unsupported, all at once). */
 .task .steps > li { opacity: 0; translate: 0 -6px; transition: opacity .15s ease-in, translate .15s ease-in, background-color .22s ease-out; }
@@ -649,7 +649,6 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 /* Review: the steps by name down the left, the shown step's card on the right. */
 .review-page { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 32px; align-items: start; }
 .review-steps { position: sticky; top: 12px; margin-top: 12px; font-size: var(--fs-s); transition: top .2s; }
-:root { --nav-h: 0px; }  /* the nav's height, which misc.js keeps set */
 body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* under the nav while it shows */
 .review-steps h3 { margin: 14px 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
 .review-steps h3:first-child { margin-top: 4px; }
@@ -671,9 +670,7 @@ body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* unde
   .review-steps { position: static; order: 1; margin-top: 24px; }  /* the step first, the list under it */
   .step-foot { flex-wrap: wrap; }
 }
-/* An area's balance: a track green at balanced, red toward too little and too much. Its page and H2's rows have the
-   same slider (_balance.html); an unset one is faint. */
-:root { --balance: linear-gradient(90deg, color-mix(in srgb, var(--danger) 55%, var(--line)), color-mix(in srgb, var(--good) 55%, var(--line)) 50%, color-mix(in srgb, var(--danger) 55%, var(--line))); }
+/* An area's balance (--balance): its page and H2's rows have the same slider (_balance.html); an unset one is faint. */
 .balance { max-width: 420px; margin: 10px 0 14px; display: grid; grid-template-columns: 1fr auto; column-gap: 14px; align-items: center; }
 .balance input { grid-column: 1; width: 100%; margin: 0; -webkit-appearance: none; appearance: none; background: none; height: 18px; cursor: grab; touch-action: none; }  /* touch-action: a finger drags the thumb, not the page */
 .balance input:active { cursor: grabbing; }
@@ -689,15 +686,11 @@ body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* unde
   .balance input::-webkit-slider-thumb { width: 26px; height: 26px; margin-top: -11px; }
   .balance input::-moz-range-thumb { width: 22px; height: 22px; }
 }
-.task:has(> .balance) .title { flex: 0 0 12em; }  /* H2: a fixed name column, then the slider across the row */
-.task > .balance { flex: 1 1 0; max-width: 520px; margin: 0 8px; }
-.task > .balance output { font-size: var(--fs-xs); min-width: 8em; }
 /* Horizons: each level's guide, what it is and how to work it, in a dialog behind a round ? beside its heading. */
 .help { min-width: 0; width: 1.6rem; height: 1.6rem; padding: 0; border: 1px solid var(--line); border-radius: 50%;
   font-size: var(--fs-s); font-weight: 600; line-height: 1; vertical-align: middle; }
 .help:hover { border-color: var(--muted); }
 .deck h2 .help { margin-left: auto; }  /* the card's top right */
-.deck h3 .help { margin-left: 8px; width: 1.4rem; height: 1.4rem; font-size: var(--fs-xs); }
 .guide-dialog { width: min(44rem, calc(100vw - 32px)); padding: 20px 24px 24px; }
 .guide-dialog .close { position: absolute; top: 12px; right: 14px; }
 .guide-dialog h2 { padding-right: 40px; margin-bottom: 10px; }
@@ -708,7 +701,6 @@ body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* unde
 .guide p, .guide ol { margin: 4px 0; }
 .guide ol { padding-left: 1.4em; }
 .guide li + li { margin-top: 4px; }
-.deck .count { display: block; font-size: 3rem; font-weight: 650; line-height: 1.1; margin: 4px 0 8px; font-variant-numeric: tabular-nums; }
 .date { font-variant-numeric: tabular-nums; }
 .done-toggle { margin-top: 1.5em; font-size: var(--fs-m); }
 .done-toggle a { color: var(--muted); }
@@ -852,7 +844,6 @@ a.who:hover { color: var(--fg); }
 .tree .grip { flex: none; width: 1rem; cursor: grab; color: var(--muted); user-select: none; touch-action: none; opacity: 0; transition: opacity .2s ease-out; }
 .tree > li:hover .grip { opacity: 1; transition-duration: .1s; }
 .tree .head .title { flex: 1 1 0; min-width: 0; color: var(--fg); font-weight: 600; overflow-wrap: anywhere; }
-.tree .head .meta { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
 .tree .head .balance { flex: 0 1 300px; margin: 0; }
 .tree .head .balance output { min-width: 7.5em; }
 .tree > li.flagged > .head .title, .tree .kids .flagged a { color: var(--warn); }
@@ -914,7 +905,6 @@ a.who:hover { color: var(--fg); }
   .task :is(.date, .recur, .remind):empty, .tasks.by-step > .task :is(.step, .set-step), .task :is(.to-inbox, .file-to) { display: none; }
   .task :is(.proj, .ctx) { white-space: normal; }  /* a long project name wraps rather than widening the page */
   .tasks > li.task { justify-content: flex-end; }
-  .task > .balance { flex-basis: 100%; max-width: none; margin: 0; }
   .visions .task form { flex-basis: 100%; }
   .task .steps li { flex-wrap: wrap; gap: 0 10px; }
   .task .steps a { flex: 1 1 12rem; }
@@ -925,8 +915,8 @@ a.who:hover { color: var(--fg); }
   .overlay .walk { display: none; }
   body.embed .title-line { padding-right: 2.75rem; }
   .title-line input.big { flex-basis: 100%; }  /* a record's title gets its line; its controls wrap below it */
-  .edit .fields { grid-template-columns: minmax(0, 1fr); }  /* the task page's fields, one per line */
-  .edit .fields > label:has(.with-link) { grid-column: auto; }
+  .fields { grid-template-columns: minmax(0, 1fr); }  /* a task's fields, one per line */
+  .fields > label:has(.with-link) { grid-column: auto; }
   .big { font-size: 1.15rem; }
   /* The calendar: a list of days, each with its tasks on lines of their own; days with nothing on them left out. */
   .cal, .cal tbody, .cal tr, .cal td { display: block; }

@@ -57,7 +57,7 @@ import {fileTasks} from './lists.js';
     const fresh = await load();
     if (!fresh) return;
     if (!menu) {
-      menu = Object.assign(document.createElement('div'), {className: 'file-menu', popover: 'auto'});
+      menu = Object.assign(document.createElement('div'), {id: 'file-menu', className: 'file-menu', popover: 'auto'});
       menu.setAttribute('role', 'menu');
       document.body.append(menu);
       menu.addEventListener('toggle', e => { if (e.newState === 'closed') button?.setAttribute('aria-expanded', 'false'); });
@@ -86,15 +86,15 @@ import {fileTasks} from './lists.js';
     menu.querySelector('.file-list').scrollTop = 0;
     menu.querySelector('.file-filter').focus({preventScroll: true});
   };
-  // A second click on its own → closes it: light dismiss closes it before the click, so the press notes it was open.
-  let wasOpen = false;
-  document.addEventListener('pointerdown', e => {
-    wasOpen = !!menu?.matches(':popover-open') && e.target.closest?.('button.file-to') === button;
-  }, true);
+  // Every → is the menu's popovertarget, so a press on one doesn't light-dismiss the open menu: a second click on the →
+  // that opened it closes it natively; a click on another moves it there; opening is open()'s (filled, placed, focused).
   document.addEventListener('click', e => {
     const b = e.target.closest('button.file-to');
     if (!b) return;
-    if (wasOpen) { wasOpen = false; if (menu.matches(':popover-open')) menu.hidePopover(); return; }
+    const shown = !!menu?.matches(':popover-open');
+    if (shown && b === button) return;
+    e.preventDefault();
+    if (shown) { button.setAttribute('aria-expanded', 'false'); menu.hidePopover(); }  // its toggle event may come after open() set button
     open(b);
   });
   ['resize', 'scroll'].forEach(k => addEventListener(k, () => { if (menu?.matches(':popover-open')) place(); }, {passive: true}));
