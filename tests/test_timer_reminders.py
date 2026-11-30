@@ -1,5 +1,7 @@
 import json
+import os
 import re
+import runpy
 import threading
 import time
 from datetime import datetime, timedelta
@@ -12,6 +14,8 @@ from app import app
 from gtd.core import local_input
 from gtd.tasks import SERIES_ENTRIES
 from conftest import NOW, TODAY, iso, local, seed
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the app's folder
 
 
 def test_timer_starts_from_a_task_and_starting_another_stops_it(client, conn):
@@ -441,8 +445,12 @@ def test_the_reminder_thread_uses_the_apps_db_and_skips_the_reloaders_parent(cli
     gtd.reminders.start_reminders()
     monkeypatch.delenv("GTD_DEBUG")
     monkeypatch.delenv("WERKZEUG_RUN_MAIN")
-    gtd.reminders.start_reminders()  # gunicorn
-    assert started == ["reminders", "reminders"]
+    runpy.run_path(os.path.join(ROOT, "app.py"))  # imported (gunicorn's app:app, a script): no thread
+    assert len(started) == 1
+    logged = []
+    worker = type("W", (), {"log": type("L", (), {"info": lambda self, m: logged.append(m)})()})()
+    runpy.run_path(os.path.join(ROOT, "gunicorn.conf.py"))["post_worker_init"](worker)  # gunicorn's worker
+    assert started == ["reminders", "reminders"] and logged == ["reminder thread started"]
     monkeypatch.setattr(gtd.reminders, "NTFY_URL", None)
     gtd.reminders.start_reminders()
     assert len(started) == 2
