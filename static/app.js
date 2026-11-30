@@ -97,12 +97,11 @@ function asking(promise) {
   if (around) addEventListener('pagehide', done, {once: true});
   return promise;
 }
-// A suggestion on a task row, beside its title: "→ Kitchen @errands" (why, as its tooltip), which one click accepts,
-// filing the row as a drop there does, with those contexts, and × which turns it down. Nothing moves until a click.
-// Two things suggest: the Inbox's Suggest button (below; a reload drops what wasn't taken), and smart add (further
-// down), whose suggestions are kept for this tab (sessionStorage) until taken, turned down, or the row is filed
-// another way (fileTasks(): a drag or the File to menu; a nav tab) or ticked off.
-const SUGGESTED = 'gtd-suggested';  // smart add's: {task id: {to, place}}
+// Smart add's suggestion on a task row, beside its title: "→ Kitchen" (why, as its tooltip), which one click accepts,
+// filing the row as a drop there does, and × which turns it down. Nothing moves until a click. Kept for this tab
+// (sessionStorage) until taken, turned down, or the row is filed another way (fileTasks(): a drag or the File to
+// menu; a nav tab) or ticked off.
+const SUGGESTED = 'gtd-suggested';  // {task id: {to, place, reason}}
 const suggested = () => { try { return JSON.parse(sessionStorage.getItem(SUGGESTED)) || {}; } catch { return {}; } };
 function keepSuggested(id, s) {
   const all = suggested();
@@ -111,53 +110,27 @@ function keepSuggested(id, s) {
 }
 function suggest(name, s) {
   const box = Object.assign(document.createElement('span'), {className: 'suggested'});
-  if (s.to) {
-    const chip = Object.assign(document.createElement('button'), {type: 'button', className: 'suggestion', title: s.reason || '',
-      textContent: `→ ${s.place}` + (s.contexts || []).map(c => ` @${c}`).join('')});
-    Object.assign(chip.dataset, {to: s.to, contexts: (s.contexts || []).join(' ')});
-    box.append(chip);
-  }
-  if (s.duplicate) box.append(' ', Object.assign(document.createElement('a'), {className: 'suggestion', title: s.reason || '',
-    href: `/tasks/${s.duplicate.id}`, textContent: `= ${s.duplicate.title}`}));
-  box.append(Object.assign(document.createElement('button'), {type: 'button', className: 'icon unsuggest', title: 'No',
-    ariaLabel: 'Turn the suggestion down', textContent: '×'}));
+  const chip = Object.assign(document.createElement('button'), {type: 'button', className: 'suggestion',
+    title: s.reason || '', textContent: `→ ${s.place}`});
+  chip.dataset.to = s.to;
+  box.append(chip, Object.assign(document.createElement('button'), {type: 'button', className: 'icon unsuggest',
+    title: 'No', ariaLabel: 'Turn the suggestion down', textContent: '×'}));
   name.append(' ', box);
 }
-// Smart add's suggestions still open, on every open row of theirs the page shows (once each); a closed task's row
+// Its suggestions still open, on every open row of theirs the page shows (once each); a closed task's row
 // (Done's, `.check`) offers none.
 function showSuggested() {
   for (const [id, s] of Object.entries(suggested()))
     document.querySelectorAll(`li.task[data-id="${id}"]:not(:has(> .check)) .name`).forEach(name => { if (!name.querySelector('.suggested')) suggest(name, s); });
 }
 showSuggested();
-// The Inbox's Suggest button (inbox.html, with an API key only): asks /inbox/suggest where each inbox item might go
-// and shows the answers; "= lay tiles" is an open task that looks like the same one, which a click opens.
-document.querySelector('button.suggest-filing')?.addEventListener('click', async e => {
-  const button = e.currentTarget;
-  button.disabled = true;
-  let found = [];
-  try {
-    const r = await asking(fetch('/inbox/suggest', {method: 'POST', headers: {'X-Requested-With': 'fetch'}}));
-    if (r.ok) found = (await r.json()).suggestions;
-  } catch {}  // offline: none
-  button.disabled = false;
-  document.querySelectorAll('main li.task .suggested').forEach(s => { keepSuggested(s.closest('li.task').dataset.id); s.remove(); });
-  let shown = 0;
-  for (const s of found) {
-    const name = document.querySelector(`main li.task[data-id="${s.id}"] .name`);
-    if (!name) continue;  // filed or done since
-    shown++;
-    suggest(name, s);
-  }
-  if (!shown) toast(['No suggestions.']);
-});
 document.addEventListener('click', e => {
   const chip = e.target.closest?.('button.suggestion'), no = e.target.closest?.('button.unsuggest');
   const li = (chip || no)?.closest('li.task');
   if (!li) return;
   keepSuggested(li.dataset.id);
   if (no) return document.querySelectorAll(`li.task[data-id="${li.dataset.id}"] .suggested`).forEach(s => s.remove());
-  fileTasks('/tasks/move', [li], {project_id: chip.dataset.to, contexts: chip.dataset.contexts});
+  fileTasks('/tasks/move', [li], {project_id: chip.dataset.to});
 });
 // A task row's → (file_to_button() in _task.html) opens the File to menu under it: the drop panel's places
 // (file_menu(), fetched once per page from /tasks/file-to, again after refreshProjects()), its own place marked and
