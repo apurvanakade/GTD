@@ -249,7 +249,7 @@ There is no build step, linter config or JS bundler.
 - **Deleting a task abandons it** (`db.abandon_task()`: state `abandoned`, `completed_at` set, its timer stopped, its time kept; only an open task).
   - **Done and abandoned are the same but for the name** (categorization only): both revive, both delete for good.
   - Revive (`/tasks/<id>/revive`, `db.revive_task()`; done or abandoned) brings it back where it was: a later step of its project (reopening the project if it's done), an H0 task (next or waiting, as it was), or the inbox.
-  - Reviving a done repeat deletes the next instance its completion made (`repeat_spawns`, written by `complete_task()`), if it is still open with no time on it. A completion from before that table guesses: the first open untimed instance of the repeat made since.
+  - Reviving a done repeat deletes the next instance its completion made (`repeat_spawns`, written by `complete_task()`), if it is still open with no time on it; if that instance was deleted (`next_id` set NULL by its foreign key, since task ids are reused), nothing. A completion from before that table guesses: the first open untimed instance of the repeat made since.
   - Deleting a done or abandoned task is a hard delete (its time too).
   - Completing an abandoned task does nothing. Search and suggestions include abandoned tasks with the done ones.
 - **Horizons** live in one table keyed by `level`:
@@ -288,6 +288,7 @@ Layout (Flask test client, temporary DB):
   - `client` pins `TODAY = 2026-10-22` and makes Jinja undefined variables raise errors, so a template typo fails instead of rendering blank.
   - `conn` opens a second connection to the same file, so assertions can go straight to `db.*`.
   - `seed(c)` builds one of everything the UI can show (each task status, H0 next and waiting, repeats, a project moved only by a waiting step, done and abandoned projects, H0 someday tasks plain (reviewed), tickled to today and to later, a project with an outcome and one with neither outcome nor next action, a checklist in Reference, horizons linked up and down, with some projects and H0 actions left loose (serving nothing), contexts on open tasks and one on a closed task alone, a category on a repeat ("bins") and one on a closed task alone). Its ids are deterministic.
+  - `someday(c, title, due_date)` makes an H0 someday task with a tickler, past or not (`add_task()` drops a past one on a someday task); use it for any tickled someday task.
   - New date-dependent behavior should be tested against the fixed date.
   - External calendars are tested with `extcal.fetch` monkeypatched to return an ICS string, `extcal._feeds` reset, `app.config["CALENDARS"]` set, and the `new_york` fixture (`test_app.py`) pinning the local zone.
   - The tests never call the API: `offline` (autouse) unsets `ANTHROPIC_API_KEY`, and `fake_ai` replaces `ai.client` (the seam) with a `FakeAI`, whose `answer` is the JSON it returns (`error`, `stop_reason` for its failures) and whose `calls` hold what was sent. It works for the browser tests too (the live server is in-process).

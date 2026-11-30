@@ -1236,6 +1236,13 @@ def test_reviving_a_repeat_takes_back_exactly_its_own_next_instance(client, conn
     assert {r["id"] for r in db.open_tasks(conn)} == {t, third}
     db.revive_task(conn, second)  # and #2 takes back #3
     assert {r["id"] for r in db.open_tasks(conn)} == {t, second}
+    # #2's next instance deleted for good: its id goes to the next task added, and reviving #2 takes back nothing.
+    third = db.complete_task(conn, second, TODAY)
+    db.delete_task(conn, third)
+    unrelated = db.add_task(conn, "call mom", step="next", ground=1)
+    another = db.add_task(conn, "water plants", step="next", ground=1, recur="weekly", due_date="2026-10-29")
+    db.revive_task(conn, second)
+    assert db.get_task(conn, unrelated) and db.get_task(conn, another)
 
 
 def test_reviving_a_repeat_completed_before_spawns_were_kept(client, conn):
@@ -2546,16 +2553,6 @@ AT = datetime(2026, 10, 22, 14, 30)  # Thursday afternoon, local
 ])
 def test_natural_times(text, expected):
     assert dates.parse_when(text, AT) == expected
-
-
-@pytest.fixture
-def new_york(monkeypatch):
-    """The process's local zone is America/New_York, whose clocks went back an hour at 2am on 2026-11-01."""
-    monkeypatch.setenv("TZ", "America/New_York")
-    time.tzset()
-    yield
-    monkeypatch.undo()
-    time.tzset()
 
 
 def test_in_hours_counts_real_hours_across_a_clock_change(new_york):

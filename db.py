@@ -172,11 +172,11 @@ CREATE TABLE IF NOT EXISTS task_categories (
   name TEXT NOT NULL COLLATE NOCASE
 );
 -- A repeat's completion and the next instance it made, so revive_task() takes back exactly that one. Completions from
--- before this table have no row (revive_task() guesses them). next_id has no foreign key: a deleted next instance
--- leaves the row, and revive_task() finds it gone.
+-- before this table have no row (revive_task() guesses them). A deleted next instance sets next_id NULL, keeping the
+-- row: revive_task() then takes back nothing (task ids are reused, so a bare id could name an unrelated new task).
 CREATE TABLE IF NOT EXISTS repeat_spawns (
   done_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
-  next_id INTEGER NOT NULL
+  next_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS time_entries_one_running ON time_entries((end_time IS NULL)) WHERE end_time IS NULL;
 """
@@ -483,13 +483,14 @@ def revive_task(c, id):
     """A done or abandoned task (the same but for the name) comes back where it was: a later step of its project, an
     H0 task (next, waiting or someday, as it was), or an inbox item. A done project it belongs to is reopened, since it
     has an open task again. A done repeat takes back the next instance its completion made (repeat_spawns), if that is
-    still open with no time on it. A completion from before repeat_spawns: the first such open instance made since."""
+    still open with no time on it; nothing if it was deleted (next_id NULL). A completion from before repeat_spawns:
+    the first such open instance made since."""
     t = get_task(c, id)
     if t is None or t["state"] == "open":
         return
     untouched = "n.state = 'open' AND NOT EXISTS (SELECT 1 FROM time_entries e WHERE e.task_id = n.id)"
     spawn = c.execute("SELECT next_id FROM repeat_spawns WHERE done_id = ?", (id,)).fetchone()
-    if spawn:
+    if spawn:  # a row with next_id NULL (the instance was deleted) takes back nothing, never falls back to the guess
         c.execute(f"DELETE FROM tasks WHERE id = (SELECT n.id FROM tasks n WHERE n.id = ? AND {untouched})", (spawn[0],))
         c.execute("DELETE FROM repeat_spawns WHERE done_id = ?", (id,))
     elif t["state"] == "done" and t["recur"]:
