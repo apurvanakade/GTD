@@ -80,7 +80,7 @@ cal.addEventListener('click', e => {
   f.due_date.dispatchEvent(new Event('input', {bubbles: true}));  // its preview follows
   d.querySelector('h2').textContent = `Add on ${b.dataset.label}`;
   d.showModal();
-  f.elements.category.focus();
+  f.elements.title.focus();
 });
 // A press beside a task would sweep a selection across the days. Not user-select: none, which stops the tasks dragging.
 cal.addEventListener('selectstart', e => e.preventDefault());

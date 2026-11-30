@@ -167,7 +167,8 @@ def test_smart_add_fills_the_form_and_waits_for_a_second_enter(page, live, conn,
     page.wait_for_selector("li.task >> text=call mum")
     # A field the form can't take: added at once, as typed. A category already in its box is one.
     fake_ai.answer = read | {"title": "grade hw", "category": "Discrete Math"}
-    page.click("main form.capture")  # lands in the category box
+    title.click()  # the idle line's category box is folded: Shift+Tab from the title opens it
+    page.keyboard.press("Shift+Tab")
     page.keyboard.type("Home")
     title.fill("grade hw for Discrete Math")
     title.press("Enter")
@@ -287,8 +288,7 @@ def test_plus_inbox_dialog_captures(page, live, conn):
     page.frame_locator("dialog.overlay iframe").locator(".md-editor").click()
     page.keyboard.press("Meta+/")
     page.wait_for_function("document.querySelector('.capture-dialog').open")
-    page.keyboard.press("Tab")  # from the category box to the title
-    page.keyboard.type("while typing")
+    page.keyboard.type("while typing")  # the dialog opens in its title
     page.keyboard.press("Enter")
     page.wait_for_function("!document.querySelector('.capture-dialog').open")
     assert page.locator("dialog.overlay").evaluate("d => d.open")
@@ -315,6 +315,7 @@ def test_the_bookmarklet_popup_stays_open_to_show_a_warning(page, live, conn):
     popup = page.context.pages[-1]
     popup.wait_for_load_state()
     assert popup_opened
+    assert popup.evaluate("document.activeElement.name") == "title"  # it opens in its title
     popup.fill("input[name=title]", "read it !sometime next spring")
     popup.press("input[name=title]", "Enter")
     popup.locator(".flash", has_text="understand reminder").wait_for()
@@ -695,8 +696,8 @@ def test_add_line_shows_every_field_once_focused(page, live, conn, path):
               "[name=new_context]", ".marks")
     assert all(line.locator(f).is_hidden() for f in fields)
     assert line.locator("[name=category]").is_hidden()  # no empty box on an idle line
-    line.locator("[name=title]").click()  # a click on the idle line starts in the category box
-    assert page.evaluate("document.activeElement.name") == "category"
+    line.locator("[name=title]").click()  # a click on the idle line's title stays there; the category box opens beside it
+    assert page.evaluate("document.activeElement.name") == "title"
     assert line.locator("[name=category]").is_visible()
     for field in fields:
         assert line.locator(field).is_visible(), field
@@ -761,7 +762,7 @@ def test_clicking_a_calendar_day_opens_an_add_dialog(page, live, conn):
     page.locator('.cal .day[data-date="2026-10-29"]').click()
     dialog = page.locator(".day-dialog")
     assert dialog.evaluate("d => d.open") and "29 Oct" in dialog.locator("h2").text_content()
-    assert page.evaluate("document.activeElement.name") == "category"
+    assert page.evaluate("document.activeElement.name") == "title"
     assert dialog.locator("[name=due_date]").input_value() == "2026-10-29"
     dialog.locator("[name=title]").fill("left over")  # cancelled: not on the next day's
     page.keyboard.press("Escape")
@@ -2261,8 +2262,7 @@ def test_at_offers_contexts_and_the_task_page_picks_them(page, live, conn):
     # In the capture dialog, over its top layer, right under the box; Esc leaves what's typed, in the open dialog.
     page.goto(live + "/projects")
     page.keyboard.press("/")
-    page.keyboard.press("Tab")  # from the category box to the title
-    page.keyboard.type("buy @")
+    page.keyboard.type("buy @")  # the dialog opens in its title
     sync_api.expect(offer).to_have_count(3)
     box = page.locator(".capture-dialog input[name=title]").bounding_box()
     at = page.locator(".ctx-suggest").bounding_box()
@@ -2375,7 +2375,10 @@ def test_the_category_box_offers_categories(page, live, conn):
     one and moves on to the title. On the task page it saves in the background, as it's left."""
     page.goto(live + "/inbox")
     cat = page.locator("main form.capture input[name=category]")
-    page.locator("main form.capture input[name=title]").click()  # the idle line opens in the category box
+    page.keyboard.press("/")  # the page's own line, in its title; Shift+Tab goes back to the category box
+    assert page.evaluate("document.activeElement.name") == "title"
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate("document.activeElement.name") == "category"
     cat.type("m")  # a later word's start, then a name containing it
     offer = page.locator(".ctx-suggest:not([hidden]) a")
     sync_api.expect(offer).to_have_text(["Discrete Math", "Home"])
@@ -2389,18 +2392,22 @@ def test_the_category_box_offers_categories(page, live, conn):
     t = db.inbox_tasks(conn)[0]
     assert t["label"] == "Discrete Math: grade hw"
     assert page.locator("main li.task .title", has_text="Discrete Math: grade hw").count() == 1
-    # Capture starts in the category box; Tab goes on to the title. A new one is offered from then on (the dialog
-    # adds in the background, no reload).
+    # Capture starts in the title; Shift+Tab goes back to the category box. A new one is offered from then on (the
+    # dialog adds in the background, no reload).
     page.goto(live + "/projects")
     page.keyboard.press("/")
+    assert page.evaluate("document.activeElement.name") == "title"
+    page.keyboard.type("lecture")
+    page.keyboard.press("Shift+Tab")
     page.keyboard.type("prob stats")  # stored, and offered from then on, title-cased
     page.keyboard.press("Tab")
-    page.keyboard.type("lecture")
     with page.expect_response(lambda r: r.url.endswith("/capture")):
         page.keyboard.press("Enter")
     page.wait_for_function("!document.querySelector('.capture-dialog').open")
     assert db.inbox_tasks(conn)[0]["label"] == "Prob Stats: lecture"
-    page.click(".add-inbox")  # opened again, it starts in the category box too
+    page.click(".add-inbox")  # opened again, it starts in the title too
+    assert page.evaluate("document.activeElement.name") == "title"
+    page.keyboard.press("Shift+Tab")
     page.keyboard.type("st")
     sync_api.expect(offer).to_have_text(["Prob Stats"])
     page.keyboard.press("Escape")
