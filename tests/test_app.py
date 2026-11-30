@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -3952,7 +3953,7 @@ def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn
     assert not fake_ai.calls  # the page's JS asks, not the server
 
 
-def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch):
+def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch, caplog):
     """Journal posts a plain form from its server: no Sec-Fetch-Site (every browser sends it), no X-Requested-With.
     No JS will ask task_read(), so capture() reads it on a thread of its own, with its own connection."""
     seed(conn)
@@ -3977,11 +3978,19 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
     client.post("/capture", data={"title": "call mum"}, headers={"X-Requested-With": "fetch"})
     client.post("/capture", data={"title": "call mum"}, headers={"Sec-Fetch-Site": "same-origin", "Referer": "/inbox"})
     assert len(threads) == 1 and len(fake_ai.calls) == 1
-    # A failure on the thread is logged, never raised; the task stays as typed.
+    # No answer (ask_json() swallows the API's error) leaves the task as typed.
     fake_ai.error = TimeoutError("slow")
     client.post("/capture", data={"title": "ring the bank friday"})
     assert len(threads) == 2
     assert db.get_task(conn, max(t["id"] for t in db.open_tasks(conn)))["title"] == "ring the bank friday"
+
+    # Anything raised on the thread is logged, never raised.
+    def broken(c, id):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(app_module, "apply_reading", broken)
+    with caplog.at_level(logging.ERROR):
+        assert client.post("/capture", data={"title": "ring the vet monday"}).status_code == 302
+    assert len(threads) == 3 and "reading task" in caplog.text and "broken" in caplog.text
 
 
 @pytest.mark.parametrize("answer", [
