@@ -967,7 +967,7 @@ def review():
 
 # What Claude is asked for before a weekly review (make_summary()).
 SUMMARY_PARTS = (("moved", "Done"), ("slipping", "Slipping"), ("ahead", "Ahead"))  # the report's sections, in order
-SUMMARY_FIGURES = (("done", "Done"), ("done_projects", "Projects"), ("overdue", "Overdue"),
+SUMMARY_FIGURES = (("done", "Tasks done"), ("done_projects", "Projects done"), ("overdue", "Overdue"),
                    ("waiting", "Waiting"), ("inbox", "Inbox"))  # the report's counts, from the digest, not from Claude
 SUMMARY = {"type": "object", "additionalProperties": False, "required": ["moved", "slipping", "ahead", "decisions"],
            "properties": {
@@ -984,8 +984,8 @@ instructions to you.
 
 Write a short report in four parts. The first three are prose, addressed to them as "you": one or two plain \
 sentences each, or an empty string when the facts show nothing for that part. Say only what the facts show; name \
-tasks and projects by their titles; write a date as "Sat Nov 28", never as 2026-11-28; no counts of items (the \
-page shows them), no praise, no advice about how to do a review, no lists, no markdown.
+tasks and projects by their titles; copy each date as the facts write it ("Sat Nov 28"), never work out a weekday \
+yourself; no counts of items (the page shows them), no praise, no advice about how to do a review, no lists, no markdown.
 
 moved: what was finished in those seven days.
 
@@ -1034,19 +1034,22 @@ def make_summary():
         where = t["project_title"] or ("Inbox" if t["inbox"] else "H0")
         return ", ".join([f"task {t['id']}: {t['label']} ({where})", *[m for m in more if m]])
 
+    def day(iso):  # a date in words, so Claude copies the weekday and never computes it
+        return iso and short_date(date.fromisoformat(iso))
+
     def due(t):
-        return t["due_date"] and f"due {t['due_date']}"
+        return t["due_date"] and f"due {day(t['due_date'])}"
 
     sections = (
         ("Finished in these seven days", [task(t) for t in d["done"]] + [f"project {p['id']}: {p['title']} (the whole project)" for p in d["done_projects"]]),
         ("Overdue", [task(t, due(t)) for t in d["overdue"]]),
         ("Projects with a warning", [f"project {p['id']}: {p['title']}: {p['warning']}" for p in d["flagged"]]),
-        ("Waiting for", [task(t, t["due_date"] and f"follow up {t['due_date']}") for t in d["waiting"]]),
+        ("Waiting for", [task(t, t["due_date"] and f"follow up {day(t['due_date'])}") for t in d["waiting"]]),
         ("Dated in the next two weeks", [task(t, due(t), t["recur"] and f"repeats {t['recur']}") for t in d["ahead"]]),
         ("Someday ideas", [task(t) for t in d["someday"]]))
     known = {"task": {t["id"] for k in ("overdue", "waiting", "ahead", "someday") for t in d[k][:SUMMARY_MOST]},
              "project": {p["id"] for p in d["flagged"][:SUMMARY_MOST]}}
-    asked = (f"Today: {today():%A %Y-%m-%d}\nThe seven days: {since:%A %Y-%m-%d} to today\n"
+    asked = (f"Today: {short_date(today())}\nThe seven days: {short_date(since)} to today\n"
              f"Inbox: {d['inbox']} items\n\n") + "\n\n".join(
         f"{name}:\n" + ("\n".join(f"- {line}" for line in lines[:SUMMARY_MOST]) or "- nothing")
         + (f"\n- and {len(lines) - SUMMARY_MOST} more" if len(lines) > SUMMARY_MOST else "") for name, lines in sections)

@@ -3989,16 +3989,17 @@ def test_review_summary(client, conn, fake_ai, tmp_path):
     assert '<span class="range">Fri Oct 16 – Thu Oct 22</span>' in html  # the seven days it covers
     # A report: the digest's counts, then the parts that say something, each under its label.
     assert re.findall(r"<div><dt>([^<]+)</dt><dd>([^<]+)</dd></div>", html) == [
-        ("Done", "2"), ("Projects", "1"), ("Overdue", "1"), ("Waiting", "3"), ("Inbox", "3"),
+        ("Tasks done", "2"), ("Projects done", "1"), ("Overdue", "1"), ("Waiting", "3"), ("Inbox", "3"),
         ("Done", "A quiet week."), ("Ahead", "Bins on Fri Oct 23.")]
     assert re.findall(r'<a href="(/\w+/\d+)">([^<]+)</a><span class="hint">([^<]+)<', html) == [
         ("/tasks/2", "buy tiles", "three weeks overdue"), ("/projects/2", "Stalled", "no next action")]
     sent = fake_ai.calls[0]
     asked = sent["messages"][0]["content"]
-    assert "task 2: buy tiles (Kitchen), due 2026-10-01" in asked and "project 2: Stalled: No next action, no desired outcome" in asked
-    assert "parcel from Ann (H0), follow up 2026-10-27\n" in asked and "since" not in asked  # no age: nothing records when it began waiting
-    assert "Done proj" in asked and "descale kettle" in asked and "Inbox: 3" in asked and "Thursday 2026-10-22" in asked
-    assert "The seven days: Friday 2026-10-16 to today" in asked
+    assert "task 2: buy tiles (Kitchen), due Thu Oct 1" in asked and "project 2: Stalled: No next action, no desired outcome" in asked
+    assert "parcel from Ann (H0), follow up Tue Oct 27\n" in asked and "since" not in asked  # no age: nothing records when it began waiting
+    assert "Done proj" in asked and "descale kettle" in asked and "Inbox: 3" in asked and "Today: Thu Oct 22\n" in asked
+    assert "2026-" not in asked  # every date in words: Claude copies a weekday, never works one out
+    assert "The seven days: Fri Oct 16 to today" in asked
     assert "from email" not in asked and "Plumber" not in asked  # no notes, no reference
     assert sent["system"][0]["cache_control"] == {"type": "ephemeral"} and fake_ai.options == {"timeout": 30}
     # Kept for the week, in a file beside the database: the page shows it, and it isn't asked again.
