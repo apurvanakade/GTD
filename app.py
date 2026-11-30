@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import tempfile
 import threading
 import time
 import urllib.error
@@ -112,9 +113,17 @@ def form_value(name):
     return (request.form.get(name) or "").strip() or None
 
 
+def digits(s):
+    """Whether `s` is a whole number in ASCII digits: str.isdigit() also takes "²", which int() refuses."""
+    return s.isascii() and s.isdigit()
+
+
 def form_ids():
-    """A drag-and-drop's ids in their new order (the form's comma-separated `ids`)."""
-    return [int(i) for i in request.form.get("ids", "").split(",") if i.strip().isdigit()]
+    """A drag-and-drop's ids in their new order (the form's comma-separated `ids`); 400 for one that isn't an id."""
+    ids = [i.strip() for i in request.form.get("ids", "").split(",") if i.strip()]
+    if not all(map(digits, ids)):
+        abort(400)
+    return [int(i) for i in ids]
 
 
 def new_project_made(title, **fields):
@@ -137,9 +146,11 @@ def fetched():
     return request.headers.get("X-Requested-With") == "fetch"
 
 
-def task_fields_from_form(current=None):
-    """Editable task fields present in the submitted form. On an add line (no `current` task) the title may end
-    with ^due, *repeat, !remind and @context (split_title())."""
+def task_fields_from_form(current=None, fixed=None):
+    """Editable task fields present in the submitted form, read without writing anything. On an add line (no `current`
+    task) the title may end with ^due, *repeat, !remind and @context (split_title()). `fixed` fields win over the
+    form's (an add line that files only one way). A project named in "＋ New project…" comes back as `new_project`,
+    to be made by resolve_project() inside the route's transaction."""
     fields = {}
     for name in ("title", "notes", "due_date", "recur", "category"):
         if name in request.form:
@@ -151,15 +162,20 @@ def task_fields_from_form(current=None):
     new_project = form_value("new_project") if raw is None or raw == NEW else None
     if raw is not None and not (raw == NEW and not new_project):  # "＋ New project…" with no name: unchanged
         # The picker offers "h0": ground level, a deliberate choice of no project.
+        if raw not in ("", "h0", NEW) and not digits(raw):
+            abort(400)  # no such place
         fields["ground"] = int(raw == "h0")
-        fields["project_id"] = int(raw) if raw.isdigit() else None
+        fields["project_id"] = int(raw) if digits(raw) else None
         if fields["project_id"] and not db.get_project(conn(), fields["project_id"]):
             abort(400)  # no such project
-    if new_project:  # typed into the "new project" box
-        fields["project_id"] = new_project_made(new_project)
-        fields["ground"] = 0
+    if new_project:  # typed into the "new project" box: made by resolve_project()
+        fields["new_project"], fields["project_id"], fields["ground"] = new_project, None, 0
     if request.form.get("step") in ("next", "waiting", "later", "someday"):  # a project's or H0's step; inbox items drop it
         fields["step"] = request.form["step"]
+    if fixed:
+        fields.update(fixed)
+        if "project_id" in fixed:
+            fields.pop("new_project", None)
     for name, parse in (("due_date", parse_due), ("recur", parse_recur)):
         if fields.get(name):
             fields[name] = parse(fields[name])
@@ -181,10 +197,36 @@ def task_fields_from_form(current=None):
         fields.update(typed)  # typed into the title: wins over the line's own boxes
         if picked:
             fields["contexts"] = picked
+    if fields.get("recur") and not repeats(step_after(fields, current)):
+        rule = fields.pop("recur")
+        if not (current and rule == current["recur"]):  # a stale form posting the rule the task has: it keeps it, unsaid
+            warn(f"A waiting or someday task doesn't repeat: “{rule}” dropped.")
     due = fields["due_date"] if "due_date" in fields else current and current["due_date"]  # an unreadable one was dropped
     if fields.get("recur") and not due:
         fields["due_date"] = today().isoformat()
     return fields
+
+
+def resolve_project(fields):
+    """Make the project task_fields_from_form() found named in "＋ New project…" and file the fields there. Call it
+    inside the route's transaction, so a failure after it leaves no stray project."""
+    if name := fields.pop("new_project", None):
+        fields["project_id"] = new_project_made(name)
+    return fields
+
+
+def step_after(fields, current=None):
+    """The step a task will have once `fields` are saved: db._fit_step()'s, a new project counted as a project."""
+    where = {k: fields[k] for k in ("project_id", "ground", "step") if k in fields}
+    if fields.get("new_project"):
+        where["project_id"] = fields["new_project"]
+    fitted = db._fit_step(where, current, today())
+    return fitted["step"] if "step" in fitted else current and current["step"]
+
+
+def repeats(step):
+    """Whether a task with this step can repeat: a waiting or someday one can't (its Repeats box is off)."""
+    return step not in ("waiting", "someday")
 
 
 def warn(message):
@@ -353,7 +395,7 @@ def capture():
     to is blank. A title smart add reads (readable()) is read by the page's JS (task_read()), or for a client that
     isn't a browser, with no JS, on a thread of its own (read_later())."""
     c = conn()
-    if not (form_value("title") or form_value("link")):  # before reading the form, which may make a "＋ New…" project
+    if not (form_value("title") or form_value("link")):  # nothing to add: answer before reading the form
         return {"flashes": [], "warned": False} if fetched() else back()
     typed = form_value("title")
     fields = task_fields_from_form()
@@ -362,7 +404,7 @@ def capture():
     if fields.get("title"):
         here = urlsplit(request.referrer or "").path
         with db.transaction(c):
-            id = db.add_task(c, fields.pop("title"), today=today(), **fields)
+            id = db.add_task(c, fields.pop("title"), today=today(), **resolve_project(fields))
             t = db.get_task(c, id)
             place, pages = landing(t)
             if here in pages and stay_in_view(fields):  # on a filtered list showing it: the filter's contexts
@@ -393,8 +435,9 @@ def capture():
 @app.template_global()
 def reads():
     """The tasks just added from this browser whose titles are still to be read (capture()), once: base.html puts
-    them in the page's `data-read`, and static/app.js asks task_read() for each."""
-    return session.pop("read", [])
+    them in the page's `data-read`, and static/app.js asks task_read() for each. Not on a page the JS fetches in the
+    background (X-Requested-With: fetch) to redraw a part of the one shown, which would take them unasked."""
+    return [] if fetched() else session.pop("read", [])
 
 
 # --- smart add -------------------------------------------------------------
@@ -573,7 +616,7 @@ def apply_reading(c, id):
         # Typed into the title: wins over the line's own boxes (task_fields_from_form()), so a due date, repeat or
         # reminder read replaces the task's. A category is one box, not a reading: another one there keeps it as typed.
         if t["category"] and "category" in fields and t["category"].lower() != fields["category"].lower() \
-                or "recur" in fields and t["step"] in ("waiting", "someday"):
+                or "recur" in fields and not repeats(t["step"]):
             return None
         mine = (t["contexts"] or "").split()
         more = [n for n in read.get("contexts", ()) if n not in mine]
@@ -584,7 +627,7 @@ def apply_reading(c, id):
             t = db.get_task(c, id)
         if s := read.get("suggestion"):
             to = s["to"]
-            if to.isdigit():
+            if digits(to):
                 there = t["project_id"] == int(to)
             else:
                 there = to in H0_TARGETS and not t["inbox"] and not t["project_id"] and t["step"] == H0_TARGETS[to]
@@ -651,7 +694,7 @@ def read_said(t, suggestion):
         parts += [{"text": " · in "}, {"text": t["project_title"], "href": url_for("project_view", id=t["project_id"])}]
     if suggestion:
         to = suggestion["to"]
-        href = url_for("project_view", id=int(to)) if to.isdigit() else url_for(
+        href = url_for("project_view", id=int(to)) if digits(to) else url_for(
             {"h0": "next_view", "waiting": "waiting", "someday": "someday", "reference": "reference"}[to])
         parts += [{"text": " · → "}, {"text": f"{suggestion['place']}?", "href": href}]
     return parts
@@ -687,19 +730,40 @@ def task_move():
         return moved()
     h0_step = H0_TARGETS.get(request.form.get("project_id"))  # a task tab: that H0 step
     with db.transaction(c):
-        fields = {"project_id": None, "ground": 1} if h0_step else \
-            {k: v for k, v in task_fields_from_form().items() if k in ("project_id", "ground")}
-        if orphaned(fields.get("project_id"), fields.get("ground")):
-            abort(400)
-        for t in reversed(tasks):  # each goes to the top of its project: the last first keeps the page's order
-            if fields.get("project_id") == t["project_id"] and bool(fields.get("ground")) == bool(t["ground"]) \
-                    and h0_step in (None, t["step"]):
-                continue
-            # Into a project: a later step, unless it's waiting.
-            step = h0_step or ("waiting" if t["step"] == "waiting" else "later")
-            db.update_task(c, t["id"], today=today(), **fields, step=step)
-            on_calendar(t, db.get_task(c, t["id"]))
+        if h0_step:
+            project_id = None
+        else:
+            fields = resolve_project(task_fields_from_form())
+            if orphaned(fields.get("project_id"), fields.get("ground")):
+                abort(400)
+            project_id = fields["project_id"]
+        for t in reversed(tasks):  # each goes to the top of its list: the last first keeps the page's order
+            file_task(c, t, project_id, h0_step)
     return moved()
+
+
+def file_task(c, t, project_id, step=None):
+    """File open task `t`, as a drop on the drop panel or a nav tab does, saying if it went to the calendar.
+    Into project `project_id`: there as `step`, or, coming from elsewhere, a later step (its next isn't this project's),
+    unless it's waiting. With no project: an H0 task of `step` (next, waiting or someday). Already there, nothing
+    changes, but a tickled someday task (back in the Inbox) filed this way loses its tickler, which has done its job:
+    to Someday it goes back to sleep, undated, and elsewhere its past date isn't a due date to be overdue on."""
+    tickled = t["step"] == "someday" and t["due_date"] and t["due_date"] <= today().isoformat()
+    if project_id:
+        if project_id != t["project_id"]:
+            fields = {"project_id": project_id, "ground": 0, "step": step or ("waiting" if t["step"] == "waiting" else "later")}
+        elif step and step != t["step"]:
+            fields = {"step": step}
+        else:
+            return
+    elif t["ground"] and t["step"] == step and not tickled:
+        return
+    else:
+        fields = {"project_id": None, "ground": 1, "step": step}
+    if tickled:
+        fields["due_date"] = None
+    db.update_task(c, t["id"], today=today(), **fields)
+    on_calendar(t, db.get_task(c, t["id"]))
 
 
 H0_TARGETS = {"h0": "next", "waiting": "waiting", "someday": "someday"}  # the drop panel's task tabs: H0, that step
@@ -735,29 +799,11 @@ def task_to_tab(tab):
             sent = [db.send_to_inbox(c, t["id"]) for t in reversed(tasks) if not t["inbox"]]
             if sent:
                 flash(f"Back in the inbox, cleared to {'its' if len(sent) == 1 else 'their'} title and notes.")
-        else:
+        else:  # a project's step stays in its project as that step (a project has no someday step: it becomes H0's)
             for t in reversed(tasks):  # each arrives on top: the last first keeps the page's order
-                to_step(c, t, tab)
+                file_task(c, t, t["project_id"] if tab != "someday" else None, tab)
     flashes = [] if request.form.get("reload") else get_flashed_messages()
     return {"flashes": flashes} if flashes else ("", 204)
-
-
-def to_step(c, t, step):
-    """A task dropped on Next, Waiting or Someday: a project's step stays in its project as that step (a project has
-    no someday step: it becomes an H0 one); anything else becomes an H0 task of that step."""
-    if t["project_id"] and step != "someday":
-        if t["step"] == step:
-            return
-        db.update_task(c, t["id"], today=today(), step=step)
-    else:
-        tickled = t["step"] == "someday" and t["due_date"] and t["due_date"] <= today().isoformat()
-        if t["ground"] and t["step"] == step and not tickled:
-            return
-        fields = {"project_id": None, "ground": 1, "step": step}
-        if tickled:  # not yet: back to sleep, with no date to wake it
-            fields["due_date"] = None
-        db.update_task(c, t["id"], today=today(), **fields)
-    on_calendar(t, db.get_task(c, t["id"]))
 
 
 @app.post("/tasks/order")
@@ -906,9 +952,8 @@ def someday_groups(tasks):
 def someday_add():
     """The review's new ideas: an H0 someday task."""
     if form_value("title"):
-        fields = task_fields_from_form()
-        db.add_task(conn(), fields.pop("title"), today=today(), ground=1, step="someday",
-                    **{k: v for k, v in fields.items() if k not in ("ground", "project_id", "step")})
+        fields = task_fields_from_form(fixed={"project_id": None, "ground": 1, "step": "someday"})
+        db.add_task(conn(), fields.pop("title"), today=today(), **fields)
     return back("someday")
 
 
@@ -939,10 +984,7 @@ def reference_add():
 def reference_view(id):
     c = conn()
     r = db.get_reference(c, id) or abort(404)
-    if request.method == "POST":
-        db.update_reference(c, id, title=form_value("title") or r["title"],
-                            notes=(request.form.get("notes") or "").strip())
-        flash("Saved.")
+    if request.method == "POST":  # Enter's hidden Save: title and notes are autosave's, with its conflict check
         return back("reference")
     if not request.args.get("embed"):  # opens over Reference, like a task over its list
         return redirect(url_for("reference", reference=id))
@@ -1138,10 +1180,15 @@ def make_summary():
     figures = {k: d[k] if k == "inbox" else len(d[k]) for k, _ in SUMMARY_FIGURES}
     saved = {"week": week(), "since": since.isoformat(), "made": today().isoformat(), "figures": figures,
              "parts": parts, "decisions": decisions}
-    tmp = summary_file() + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
+    # A temp file of its own beside it, then replaced in one step: two writers at once can't mix their halves.
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(summary_file()), prefix=".summary-",
+                                     suffix=".tmp", delete=False) as f:
         json.dump(saved, f)
-    os.replace(tmp, summary_file())
+    try:
+        os.replace(f.name, summary_file())
+    except OSError:
+        os.unlink(f.name)
+        raise
     _summary_failed = None
     return saved
 
@@ -1309,11 +1356,13 @@ def task_view(id):
         fields = {k: v for k, v in task_fields_from_form(t).items() if k not in ("title", "notes")}
         project_id = fields["project_id"] if "project_id" in fields else t["project_id"]
         ground = fields["ground"] if "ground" in fields else t["ground"]
-        if (project_id, bool(ground)) != (t["project_id"], bool(t["ground"])) and "step" in fields and fields["step"] == t["step"]:
+        moved = fields.get("new_project") or (project_id, bool(ground)) != (t["project_id"], bool(t["ground"]))
+        if moved and "step" in fields and fields["step"] == t["step"]:
             fields.pop("step")  # moved, with the step select untouched: it lands as a move does (db._fit_step())
-        if not t["inbox"] and t["state"] == "open":
+        if not t["inbox"] and t["state"] == "open" and not fields.get("new_project"):
             orphaned(project_id, ground, say="this")
-        db.update_task(c, id, today=today(), **fields)
+        with db.transaction(c):
+            db.update_task(c, id, today=today(), **resolve_project(fields))
         on_calendar(t, db.get_task(c, id))
         if fetched():  # a field saved in the background: its messages, and how the boxes read (app.js shows them, so
             saved = db.get_task(c, id)  # words like "3pm" aren't read again, later, by the next post of this form)
@@ -1391,8 +1440,11 @@ def delete(id):
 
 @app.post("/tasks/<int:id>/revive")
 def revive(id):
-    db.revive_task(conn(), id)
-    flash("Revived.")
+    c = conn()
+    t = db.get_task(c, id) or abort(404)
+    if t["state"] != "open":  # already open (a stale page): nothing to say
+        db.revive_task(c, id)
+        flash("Revived.")
     return back()
 
 
@@ -1514,9 +1566,10 @@ def project_close(id, how):
 @app.post("/projects/<int:id>/revive")
 def project_revive(id):
     c = conn()
-    db.get_project(c, id) or abort(404)
-    db.revive_project(c, id)
-    flash("Revived: pick its next action.")
+    p = db.get_project(c, id) or abort(404)
+    if p["state"] != "open":  # already open (a stale page): nothing to say
+        db.revive_project(c, id)
+        flash("Revived: pick its next action.")
     return back()
 
 
@@ -1564,6 +1617,12 @@ def task_due(id):
     return ("", 204) if fetched() else back("calendar_view")
 
 
+def shown_on_calendar(d):
+    """Whether the calendar can show day `d`, else it shows today: up to dates.LAST_YEAR, as dates.parse() reads, and
+    not in the first month of year 1, so the weeks around it and ‹ › can always be worked out."""
+    return date(1, 2, 1) <= d and d.year <= dates.LAST_YEAR
+
+
 @app.route("/calendar")
 def calendar_view():
     week = None
@@ -1578,6 +1637,8 @@ def calendar_view():
             week = date.fromisoformat(request.args.get("w", ""))
         except ValueError:
             week = today()
+        if not shown_on_calendar(week):
+            week = today()
         week = sunday(week)
         first = week.replace(day=1)
         start, end = week, week + timedelta(days=7 * span - 1)
@@ -1586,6 +1647,8 @@ def calendar_view():
         try:
             first = date.fromisoformat(request.args.get("m", "") + "-01")
         except ValueError:
+            first = today().replace(day=1)
+        if not shown_on_calendar(first):
             first = today().replace(day=1)
         last = recur.add_months(first, 1) - timedelta(days=1)
         start, end = sunday(first), sunday(last) + timedelta(days=6)
@@ -1624,7 +1687,7 @@ def agenda_view():
         day = date.fromisoformat(request.args.get("d", ""))
     except ValueError:
         day = today()
-    if not (date.min < day and day.year <= dates.LAST_YEAR):  # as dates.parse: unreadable, and ‹ › can always step
+    if not shown_on_calendar(day):
         day = today()
     c = conn()
     tasks = db.agenda(c, day) if day == today() else db.dated_tasks(c, day, day)
@@ -1847,7 +1910,7 @@ def reminder_loop():
     while True:
         time.sleep(60 - time.time() % 60)  # on the minute, so a 9:00 reminder comes at 9:00
         try:
-            c = db.connect()
+            c = db.connect(app.config.get("DB_PATH"))
             try:
                 send_reminders(c, datetime.now(timezone.utc), ntfy)
             finally:
@@ -1856,8 +1919,14 @@ def reminder_loop():
             app.logger.exception("reminders")
 
 
-if NTFY_URL:
-    threading.Thread(target=reminder_loop, daemon=True, name="reminders").start()
+def start_reminders():
+    """With NTFY_URL, the reminder thread: one per process serving the app. Not in the debug reloader's watcher
+    (GTD_DEBUG, run by app.run() without WERKZEUG_RUN_MAIN), whose child serves and sends, or each would send."""
+    if NTFY_URL and not (os.environ.get("GTD_DEBUG") and os.environ.get("WERKZEUG_RUN_MAIN") != "true"):
+        threading.Thread(target=reminder_loop, daemon=True, name="reminders").start()
+
+
+start_reminders()
 
 
 # --- horizons --------------------------------------------------------------
@@ -1928,7 +1997,7 @@ def horizon_add(id):
             db.set_goal_area(c, db.add_horizon(c, "goal", form_value("title")), id)
         else:  # filed as its File to and Step say (H0 next, preset); only an H0 task hangs here
             fields = task_fields_from_form()
-            tid = db.add_task(c, fields.pop("title"), today=today(), **fields)
+            tid = db.add_task(c, fields.pop("title"), today=today(), **resolve_project(fields))
             t = db.get_task(c, tid)
             if t["ground"]:
                 db.link_task(c, tid, id)
@@ -1945,13 +2014,13 @@ def horizon_serve():
     c = conn()
     link = {"project": db.link_project, "task": db.link_task, "goal": db.set_goal_area}.get(request.form.get("kind"))
     id, horizon = request.form.get("id", ""), request.form.get("horizon", "")
-    if not link or not id.isdigit() or horizon and not horizon.isdigit():
+    if not link or not digits(id) or horizon and not digits(horizon):
         abort(400)
     try:
         link(c, int(id), int(horizon) if horizon else None)
     except ValueError:
         abort(400)
-    return ("", 204) if request.headers.get("X-Requested-With") == "fetch" else back("horizons_view")
+    return ("", 204) if fetched() else back("horizons_view")
 
 
 @app.post("/horizons")
@@ -2003,7 +2072,7 @@ def horizon_link(id):
     kind, add, remove = request.form.get("kind"), request.form.get("add", ""), request.form.get("remove", "")
     link = {"project": db.link_project, "task": db.link_task, "goal": db.set_goal_area}.get(kind)
     target = add or remove
-    if not link or target and not target.isdigit():
+    if not link or target and not digits(target):
         abort(400)
     linked = db.horizon_links(c, h)[kind + "s"] if h["level"] in ("goal", "area") else []
     if add or target and any(x["id"] == int(target) for x in linked):  # a remove only unlinks it from here; "＋ …" alone, nothing
@@ -2011,7 +2080,7 @@ def horizon_link(id):
             link(c, int(target), id if add else None)
         except ValueError:
             abort(400)
-    return ("", 204) if request.headers.get("X-Requested-With") == "fetch" else back()
+    return ("", 204) if fetched() else back()
 
 
 @app.post("/horizons/<int:id>/vision")
@@ -2021,7 +2090,7 @@ def horizon_vision(id):
     if h["level"] != "area":
         abort(400)
     db.set_area_vision(conn(), id, request.form.get("vision"))
-    return ("", 204) if request.headers.get("X-Requested-With") == "fetch" else back()
+    return ("", 204) if fetched() else back()
 
 
 @app.post("/horizons/<int:id>/balance")
@@ -2029,10 +2098,10 @@ def horizon_balance(id):
     """An area's meter, saved as it's dragged (static/app.js); blank clears it."""
     h = db.get_horizon(conn(), id) or abort(404)
     value = request.form.get("balance", "").strip()
-    if h["level"] != "area" or value and not (value.lstrip("-").isdigit() and int(value) in BALANCE):
+    if h["level"] != "area" or value and not (digits(value.removeprefix("-")) and int(value) in BALANCE):
         abort(400)
     db.set_area_balance(conn(), id, int(value) if value else None)
-    return ("", 204) if request.headers.get("X-Requested-With") == "fetch" else back()
+    return ("", 204) if fetched() else back()
 
 
 @app.post("/horizons/<int:id>/delete")
