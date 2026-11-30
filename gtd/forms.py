@@ -31,8 +31,8 @@ TARGETS = {"h0": Target("next", "Next", "next_view"), "waiting": Target("waiting
 H0_STEPS = {t.step: key for key, t in TARGETS.items() if t.step}  # an H0 step: its target (next: h0)
 
 # The steps File to allows: a project's, H0's, none for the inbox (db._fit_step()); a task with a NO_REPEAT step doesn't
-# repeat (its Repeats box is off). base.html renders these rules into `data-filing` (filing_rules()) for the page's JS;
-# static/app.js's fitStep() still keeps its own copies of STEPS and NO_REPEAT.
+# repeat (its Repeats box is off). base.html renders these rules into `data-filing` (filing_rules()), which
+# static/fields.js's fitStep() reads.
 STEPS = {"project": ("next", "waiting", "later"), "h0": ("next", "waiting", "someday"), "inbox": ()}
 NO_REPEAT = ("waiting", "someday")
 app.jinja_env.globals.update(TARGETS=TARGETS, H0_STEPS=H0_STEPS, STEPS=STEPS, NO_REPEAT=NO_REPEAT)
@@ -41,8 +41,7 @@ app.jinja_env.globals.update(TARGETS=TARGETS, H0_STEPS=H0_STEPS, STEPS=STEPS, NO
 @app.template_global()
 def filing_rules():
     """The filing rules rendered for the page's JS, as base.html's `data-filing`: `steps` (STEPS), `noRepeat`
-    (NO_REPEAT) and `targets` {key: {step, name, url}} (TARGETS). static/app.js's fitStep() still
-    keeps its own copies of STEPS and NO_REPEAT."""
+    (NO_REPEAT), which static/fields.js's fitStep() reads, and `targets` {key: {step, name, url}} (TARGETS)."""
     return {"steps": STEPS, "noRepeat": NO_REPEAT,
             "targets": {key: {"step": t.step, "name": t.name, "url": url_for(t.endpoint)} for key, t in TARGETS.items()}}
 

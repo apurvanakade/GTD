@@ -15,7 +15,7 @@ DONE_DAYS = 7  # Done lists what was closed in this many days, today included
 
 @app.route("/nav")
 def nav():
-    """Just the nav, for refreshing its dots after a change made in place (refreshNav() in static/app.js)."""
+    """Just the nav, for refreshing its dots after a change made in place (refreshNav() in static/net.js)."""
     return render_template("_nav.html")
 
 

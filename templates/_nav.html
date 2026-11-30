@@ -1,10 +1,10 @@
-{# The nav, on every page and alone at /nav, which refreshNav() (static/app.js) fetches after a change made in place. #}
+{# The nav, on every page and alone at /nav, which refreshNav() (static/net.js) fetches after a change made in place. #}
 {# A nav count as a dot that grows with it (1–2, 3–5, 6+); the number is in the tooltip. Nothing to count, no dot. #}
 {% macro badge(n, label, cls='') %}{% if n %} <b class="badge s{{ 1 if n < 3 else 2 if n < 6 else 3 }}{{ ' ' ~ cls if cls }}" title="{{ n }} {{ label }}" aria-label="{{ n }}"></b>{% endif %}{% endmacro %}
 <nav>
   {% set ep = request.endpoint %}
   {# Three groups: working minute by minute, lists of tasks, the projects; each tab lists one kind.
-     Drop targets (static/app.js): `data-drop`, the tab a dragged task goes to (/tasks/to/<tab>); Done's
+     Drop targets (static/lists.js): `data-drop`, the tab a dragged task goes to (/tasks/to/<tab>); Done's
      `data-project-drop`, where a dragged project row is closed as done. Task rows go only to task tabs; Done,
      listing both, takes both. #}
   <span class="group">

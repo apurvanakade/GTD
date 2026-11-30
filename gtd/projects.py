@@ -89,7 +89,7 @@ def project_revive(id):
 @app.post("/projects/<int:id>/delete")
 def project_delete(id):
     """Deletes a project that never had a task for good; from its overlay (a fetch) the overlay then closes
-    (data-close, static/app.js), as a task's delete for good does."""
+    (data-close, static/overlays.js), as a task's delete for good does."""
     c = conn()
     p = db.get_project(c, id) or abort(404)
     if db.delete_project(c, id):

@@ -3,7 +3,7 @@
 {% block title %}{{ t.label }}{% endblock %}
 {% block heading %}{% endblock %}
 {% block body %}
-{# Title and notes save themselves (autosave.js); every other field saves when it's changed (static/app.js). #}
+{# Title and notes save themselves (autosave.js); every other field saves when it's changed (static/fields.js). #}
 {#- Always in a frame (its overlay): the form stays in the frame (✓ and ✕ abandon too); only ✓→ leaves it, for the page;
      delete for good closes it, back to the page under it. #}
 <form method="post" class="edit" data-autosave="{{ url_for('autosave', kind='tasks', id=t.id) }}" data-save-on-change>
@@ -37,7 +37,7 @@
   {{ filing_fields('h0' if t.ground else t.project_id or '', t.step, keep=t if t.project_state in ('done', 'abandoned'),
                    open=t.state == 'open', reference=t.state == 'open', link=link) }}
   <div class="fields">
-    {#- Each .when hint shows how its box reads, as you type (static/app.js, /parse/<kind>). #}
+    {#- Each .when hint shows how its box reads, as you type (static/fields.js, /parse/<kind>). #}
     {#- A someday task's date is its tickler: out of sight until then, then back in the Inbox. #}
     <label><span class="due-word">{{ 'Tickler' if t.step == 'someday' else 'Due' }}</span> {{ date_input(t.due_date) }} <span class="hint when" data-parse="due"></span></label>
     {#- Someday and waiting tasks don't repeat: their date is a tickler or a follow-up (recur_input()). #}

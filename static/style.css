@@ -231,7 +231,7 @@ body.embed main .task-fields :is(input:not([type=checkbox]):not([name=new_contex
 header.page [data-filtered]:empty { display: none; }
 .ctx-filter button { padding: 2px 4px; font-size: var(--fs-s); color: var(--accent); }
 .ctx-filter .ctx-open.idle { color: var(--muted); }
-/* The context menu (the chip's popover, static/app.js): a small card under the chip, a context per line, on ones accent. */
+/* The context menu (the chip's popover, static/filter.js): a small card under the chip, a context per line, on ones accent. */
 .ctx-menu {
   position: fixed; inset: auto; margin: 0; min-width: 180px; max-height: 60vh; overflow-y: auto; padding: 4px;
   background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .15);
@@ -255,12 +255,12 @@ header.page [data-filtered]:empty { display: none; }
 .contexts label:has(:focus-visible) { outline: 1px solid var(--accent); }
 .contexts label input { position: absolute; opacity: 0; width: 0; height: 0; }
 .contexts input[name=new_context] { width: 6em; padding: 2px 6px; font-size: inherit; }
-.suggest.ctx-suggest { position: fixed; right: auto; max-height: 40vh; }  /* placed by app.js, under the box, in a dialog too */
+.suggest.ctx-suggest { position: fixed; right: auto; max-height: 40vh; }  /* placed by fields.js, under the box, in a dialog too */
 .overlay { width: min(1000px, calc(100vw - 64px)); padding: 16px 24px 20px; }
-/* Every record's overlay (app.js): its page in a frame, sized to fit up to the window (then it scrolls inside, so a
+/* Every record's overlay (overlays.js): its page in a frame, sized to fit up to the window (then it scrolls inside, so a
    project's drop panel stays in view), × in the title line's room (body.embed below). */
 .overlay .close { position: absolute; top: 16px; right: 40px; z-index: 1; }  /* clear of the frame's scrollbar (the padding's 24px + ~16px) */
-.overlay:focus { outline: none; }  /* focus starts on the overlay itself (app.js), not ×, which would show a ring on a page just loaded */
+.overlay:focus { outline: none; }  /* focus starts on the overlay itself (overlays.js), not ×, which would show a ring on a page just loaded */
 .overlay .walk { position: absolute; top: 16px; right: 76px; z-index: 1; }  /* ‹ ›: the list it was opened from */
 .overlay iframe { display: block; width: 100%; height: 12rem; max-height: calc(100vh - 6rem); border: 0; }
 /* Its fields quiet, as on a project page: no box until pointed at or typed in. */
@@ -353,7 +353,7 @@ input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) > .primary { visibility: visible; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .add-more { display: flex; }
 .add:is(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) .task-fields { display: block; }
-/* Smart add (static/app.js): a row just added, while its title is being read. */
+/* Smart add (static/smartadd.js): a row just added, while its title is being read. */
 .task.reading .name, .cal a.ev.reading { animation: reading .9s ease-in-out infinite alternate; }
 @keyframes reading { to { opacity: .45; } }
 
@@ -386,7 +386,7 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 .drop-panel .new.naming input { display: block; }
 .drop-panel .target.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); }
 
-/* Messages: a toast just below the nav, never over it, that fades away, or goes at once when pointed at (app.js). */
+/* Messages: a toast just below the nav, never over it, that fades away, or goes at once when pointed at (net.js). */
 .flashes {
   position: fixed; top: 3.75rem; left: 50%; transform: translateX(-50%); z-index: 30; width: max-content; max-width: calc(100% - 32px);
   display: flex; flex-direction: column; gap: 6px; pointer-events: none; animation: fade-out .4s 5s forwards;
@@ -395,9 +395,9 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 @keyframes fade-out { to { opacity: 0; visibility: hidden; } }
 /* toast()'s: a popover in the top layer, above any open dialog; undo the popover's own box. */
 .flashes[popover] { right: auto; bottom: auto; margin: 0; padding: 0; border: 0; background: none; overflow: visible; color: var(--fg); }
-.flashes:has(a):hover { animation-play-state: paused; }  /* one with links stays while pointed at (app.js) */
+.flashes:has(a):hover { animation-play-state: paused; }  /* one with links stays while pointed at (net.js) */
 
-/* While Claude is asked (app.js asking()): a small ✻ turning in the window's top-left corner, a manual popover above any overlay. */
+/* While Claude is asked (net.js asking()): a small ✻ turning in the window's top-left corner, a manual popover above any overlay. */
 .asking[popover] {
   inset: 8px auto auto 10px; margin: 0; padding: 0; border: 0; background: none; overflow: visible;
   color: var(--accent); font-size: 18px; line-height: 1; pointer-events: none;  /* a glyph, not text: off the type scale */
@@ -462,7 +462,7 @@ body.dragging-tasks .drop-panel, .pinned-panel .drop-panel { transform: none; vi
 .task .name .title { margin-right: 6px; }
 .task .proj { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
 .task .ctx { color: var(--muted); font-size: var(--fs-s); white-space: nowrap; }
-/* Smart add's suggestion (static/app.js): where the task might go, one click to take it. */
+/* Smart add's suggestion (static/lists.js): where the task might go, one click to take it. */
 .task .suggestion { color: var(--accent); font-size: var(--fs-s); white-space: nowrap; padding: 0 4px; }
 .task .suggested { white-space: nowrap; }
 .task .unsuggest { min-width: 0; padding: 0 4px; font-size: var(--fs-s); color: var(--muted); }  /* × beside a suggestion: turn it down */
@@ -482,7 +482,7 @@ li.task { user-select: none; }
 .task .grip { cursor: grab; color: var(--muted); user-select: none; touch-action: none; opacity: .5; }
 .task:hover .grip { opacity: 1; }
 .grip { position: relative; top: .07em; }  /* ⠿'s ink sits high in its box: down to the circle's and the text's middle */
-/* A click anywhere on a row opens it, as its title would (static/app.js). */
+/* A click anywhere on a row opens it, as its title would (static/lists.js). */
 li.task:has(> .title, > .name > .title) { cursor: pointer; }
 .task.dragging { opacity: .4; }
 /* The review cards' lists: rows as everywhere else (--fs-m, ink titles), each date faint at the right. */
@@ -539,7 +539,7 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 @starting-style { .task.open .steps > li { opacity: 0; translate: 0 -6px; } }
 .peeks-restored .task .steps, .peeks-restored .task .steps > li { transition: none; }  /* folded out again after a reload: already open, not opening */
 .task .steps li { display: flex; gap: 10px; align-items: baseline; padding: 2px 6px; margin: 0 -6px; border-radius: 6px; font-size: var(--fs-s); }
-.task .steps li:not(.empty) { cursor: pointer; }  /* a click anywhere on a step opens it (static/app.js) */
+.task .steps li:not(.empty) { cursor: pointer; }  /* a click anywhere on a step opens it (static/lists.js) */
 .task .steps a { color: var(--fg); flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .task .steps .meta { display: flex; gap: 8px; }
 /* A step's ⠿ drags it to the drop panel, as a task row's: in the projects' ⠿ column, lit on its own row only. */
@@ -566,8 +566,8 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 /* With no hover (a phone, an iPad) ↩ and → would be invisible tap targets beside ▶: they go, and the task page does the job. */
 @media (hover: none) { .task :is(.to-inbox, .file-to) { display: none; } }
 
-/* The File to menu (a row's →, static/app.js): a card under the button, as the search's suggestions, with the drop
-   panel's groups; a filter box on top, the places scrolling below it. Placed by app.js; a popover, so in the top layer. */
+/* The File to menu (a row's →, static/filemenu.js): a card under the button, as the search's suggestions, with the drop
+   panel's groups; a filter box on top, the places scrolling below it. Placed by filemenu.js; a popover, so in the top layer. */
 .file-menu {
   position: fixed; inset: auto; margin: 0; width: 260px; padding: 0; flex-direction: column; overflow: hidden;
   background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 20px rgb(0 0 0 / .15);
@@ -649,7 +649,7 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 /* Review: the steps by name down the left, the shown step's card on the right. */
 .review-page { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 32px; align-items: start; }
 .review-steps { position: sticky; top: 12px; margin-top: 12px; font-size: var(--fs-s); transition: top .2s; }
-:root { --nav-h: 0px; }  /* the nav's height, which app.js keeps set */
+:root { --nav-h: 0px; }  /* the nav's height, which misc.js keeps set */
 body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* under the nav while it shows */
 .review-steps h3 { margin: 14px 0 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: .05em; }
 .review-steps h3:first-child { margin-top: 4px; }

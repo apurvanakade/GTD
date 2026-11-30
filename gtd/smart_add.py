@@ -16,7 +16,7 @@ from .forms import CATEGORY_LEAD, H0_STEPS, NO_REPEAT, TARGETS, TITLE_MARK, on_c
 @app.template_global()
 def reads():
     """The tasks just added from this browser whose titles are still to be read (capture()), once: base.html puts
-    them in the page's `data-read`, and static/app.js asks task_read() for each. Not on a page the JS fetches in the
+    them in the page's `data-read`, and static/smartadd.js asks task_read() for each. Not on a page the JS fetches in the
     background (X-Requested-With: fetch) to redraw a part of the one shown, which would take them unasked."""
     return [] if fetched() else session.pop("read", [])
 
@@ -154,7 +154,7 @@ def apply_reading(c, id):
 
 @app.post("/tasks/<int:id>/read")
 def task_read(id):
-    """Smart add (static/app.js, with an API key only): a task is added at once, as typed, and this then reads its
+    """Smart add (static/smartadd.js, with an API key only): a task is added at once, as typed, and this then reads its
     title and sets what it says (apply_reading()). Answers {changed, suggestion, said, flashes}: `said` is what it did,
     as parts {text, href?} (read_said()), toasted whenever the task changed, on any page (the calendar's grid too), and
     for a suggestion alone where no row shows it; `suggestion` is for the row to offer."""
@@ -193,7 +193,7 @@ def read_later(id):
 
 
 def read_said(t, suggestion):
-    """What smart add did, for its toast: parts {text, href?} (static/app.js toast()), the task and the projects it
+    """What smart add did, for its toast: parts {text, href?} (static/net.js toast()), the task and the projects it
     names linked, so a click opens their overlays: Read: Bills: pay rent · due Tue Dec 1 · ↻ monthly · in Home · → Kitchen?"""
     parts = [{"text": "Read: "}, {"text": t["label"], "href": url_for("task_view", id=t["id"])}]
     if t["due_date"]:

@@ -1,6 +1,6 @@
 {#- The weekly review's summary (gtd/review.py: review_summary(), with an API key only), laid out as a report: the seven
     days it covers, their counts, what was done, what is slipping and what is ahead, then what needs a decision,
-    each opening its record. Kept in a file for the week; none yet, the block is empty and static/app.js asks for
+    each opening its record. Kept in a file for the week; none yet, the block is empty and static/misc.js asks for
     it once the page is in. ↻ writes it again. #}
 <section class="review-summary"{% if not summary %} data-load hidden{% endif %}>
 {%- if summary %}

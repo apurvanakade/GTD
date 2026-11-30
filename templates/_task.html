@@ -61,11 +61,11 @@
 {% macro nothing_here() %}<ul class="tasks"><li class="empty">Nothing in this context.</li></ul>{% endmacro %}
 
 {# The filtered lists' header (the working lists only): what the context filter is showing, or a quiet @ with none; a
-   click (or the @ key) opens the context menu under it (base.html), × clears it (static/app.js). Always there: it
+   click (or the @ key) opens the context menu under it (base.html), × clears it (static/filter.js). Always there: it
    marks the page as one the filter thins, so a change redraws it. #}
 {% macro context_chip() %}<span class="ctx-filter" data-filtered>{% if context_filter %}<button type="button" class="ctx-open" aria-haspopup="menu" title="{{ hidden_by_filter }} hidden: change the filter ( @ )">{% for n in context_filter %}@{{ n }}{{ ' ' if not loop.last }}{% endfor %}</button><button type="button" class="ctx-clear icon" title="Show every context" aria-label="Show every context">×</button>{% elif contexts %}<button type="button" class="ctx-open idle" aria-haspopup="menu" title="Filter by context ( @ )" aria-label="Filter by context">@</button>{% endif %}</span>{% endmacro %}
 
-{# A project row's ▸ and the open steps it folds out (static/app.js toggles them): a title opens its task, and its ⠿
+{# A project row's ▸ and the open steps it folds out (static/lists.js toggles them): a title opens its task, and its ⠿
    drags it to the drop panel (move.js), as a task list's row. #}
 {% macro peek_button() %}<button type="button" class="peek" aria-expanded="false" title="Show steps" aria-label="Show steps">▸</button>{% endmacro %}
 {% macro peek_steps(steps) %}
@@ -79,7 +79,7 @@
 </ul>
 {% endmacro %}
 
-{# Type a date in words, or click 📅 for the browser's picker. static/app.js copies the pick into the text box.
+{# Type a date in words, or click 📅 for the browser's picker. static/fields.js copies the pick into the text box.
    type='datetime-local' picks a time too (the Remind box). #}
 {% macro date_input(value='', placeholder='tomorrow, sat, oct 30…', name='due_date', label='Due date', type='date', required=False) %}
 <span class="date-field">
@@ -100,11 +100,11 @@
 </span>
 {% endmacro %}
 
-{# × empties the box beside it, shown only while it holds something (style.css); static/app.js clears it and saves it
+{# × empties the box beside it, shown only while it holds something (style.css); static/fields.js clears it and saves it
    as an edit would. Out of the Tab order, so Tab still goes box to box. #}
 {% macro clear_button() %}<button type="button" class="clear" tabindex="-1" aria-label="Clear" title="Clear">×</button>{% endmacro %}
 
-{# A task's contexts: one click each, saved in the background (static/app.js); a new one is named in the box. A form
+{# A task's contexts: one click each, saved in the background (static/fields.js); a new one is named in the box. A form
    of its own, not the task form's: it saves on its own route, and leaves title, notes and dates alone. #}
 {% macro context_picker(t) %}
 <form method="post" class="contexts" action="{{ url_for('task_contexts', id=t.id) }}">
@@ -119,7 +119,7 @@
 
 {# Where a task is filed, the task page's row and every task add form's: File to (blank: the inbox) and Step. Step
    holds every step, those File to doesn't allow hidden and disabled (a project's next, waiting, later; H0's next,
-   waiting, someday; none for the inbox, the whole select then); on an add form fitStep() in static/app.js keeps that
+   waiting, someday; none for the inbox, the whole select then); on an add form fitStep() in static/fields.js keeps that
    so as File to changes. `open`: a closed task's page, with no Step and no inbox or Reference to file to.
    `before` (Horizons' kind select) is a column before File to; `link` (the task page's ↗) follows the select. #}
 {% macro filing_fields(selected='', step=none, keep=none, open=True, reference=False, before='', link='') %}
@@ -129,14 +129,14 @@
   <label>File to <span class="with-link">{{ project_select(selected, keep=keep, filing=open, reference=reference) }}{{ link }}</span></label>
   {%- if open %}
   <label class="step"{% if not allowed %} hidden{% endif %}>Step <select name="step"{% if not allowed %} disabled{% endif %}>
-    {%- for s in ['next', 'waiting', 'later', 'someday'] %}<option{% if s == step %} selected{% endif %}{% if s not in allowed %} hidden disabled{% endif %}>{{ s }}</option>{% endfor %}
+    {%- for s in (STEPS.project + STEPS.h0)|unique %}<option{% if s == step %} selected{% endif %}{% if s not in allowed %} hidden disabled{% endif %}>{{ s }}</option>{% endfor %}
   </select></label>{% endif %}
 </div>
 {%- endmacro %}
 
 {# Every line and dialog adding a task: the task page's fields, all shown, none hidden: notes, then File to and Step
    (filing_fields(), preset to `file_to` and `step`, the page's own list), then Due, Repeats and Remind (each
-   previewed as typed, static/app.js), contexts and the title marks' hint. `where` (Horizons' kind) goes before
+   previewed as typed, static/fields.js), contexts and the title marks' hint. `where` (Horizons' kind) goes before
    File to. A someday or waiting step leaves Repeats off, and a someday's date is its tickler, as on the task page. #}
 {% macro task_fields(where='', due='', due_required=False, file_to='', step=none, keep=none) %}
 <div class="task-fields">
@@ -160,7 +160,7 @@
    it, in CSS; the server ignores it without a name. `keep` (a
    task of a done or abandoned project, which no list offers, or that project's own add line) keeps its project
    selectable, so saving the task leaves it there and a step added there lands in it.
-   Both mark their list `data-projects` (its kind), so refreshProjects() in static/app.js redraws every one of them
+   Both mark their list `data-projects` (its kind), so refreshProjects() in static/net.js redraws every one of them
    once a background save made a project. #}
 {% macro project_select(selected=none, keep=none, filing=False, reference=False) %}
 {#- One H0, whose step the task's step select picks. filing: File to (filing_fields()), where blank means the inbox;
@@ -190,7 +190,7 @@
 <div class="target" data-project="reference" title="Not actionable: keep it as a reference item"><a href="{{ url_for('reference') }}" draggable="false">Reference</a></div></div>
 {% endmacro %}
 
-{# An open task row's → (row(), peek_steps()): opens the File to menu (file_menu(), static/app.js) under it. `data-at`
+{# An open task row's → (row(), peek_steps()): opens the File to menu (file_menu(), static/filemenu.js) under it. `data-at`
    is where the task is now, in the menu's terms (a project's id; H0's h0, waiting or someday; nothing for an inbox
    item), shown there as the current place. #}
 {% macro file_to_button(t) -%}
@@ -198,7 +198,7 @@
 <button type="button" class="file-to" data-at="{{ at }}" aria-haspopup="menu" title="File to…" aria-label="File to">→</button>
 {%- endmacro %}
 
-{# The File to menu (/tasks/file-to, fetched by static/app.js): the drop panel's places (task_targets, the open
+{# The File to menu (/tasks/file-to, fetched by static/filemenu.js): the drop panel's places (task_targets, the open
    projects with "＋ New project…", Reference) as buttons, under a box filtering them as you type. A
    pick files the task as a drop there does (/tasks/move). No links: a name here only files. #}
 {% macro file_menu() %}
@@ -225,7 +225,7 @@
 {% macro move_panel(current=none, reload=False, stays=none) %}
 <aside class="drop-panel" data-move="{{ url_for('task_move') }}"{% if reload %} data-reload{% endif %}{% if stays %} data-stays="{{ stays }}"{% endif %}>
   <button type="button" class="unpin" title="Hide the panel" aria-label="Hide the panel">✕</button>{{ project_targets(current) }}</aside>
-<script src="{{ url_for('static', filename='move.js') }}"></script>
+<script type="module" src="{{ js_url('move.js') }}"></script>
 {% endmacro %}
 
 {# A project as a card (the Projects tab): ⠿ to drag, ▸ folds out its open steps, ⚠ when it lacks a next action (or
@@ -240,7 +240,7 @@
 {% endmacro %}
 
 {# The Projects tab: one list of tight project rows, dragged to reorder, or onto Done in the nav to close as done
-   (static/app.js). #}
+   (static/lists.js). #}
 {% macro project_list(ps, steps, empty) %}
 {% if ps %}<ul class="tasks" data-reorder="{{ url_for('projects_order') }}" data-projects-list>
   {% for p in ps %}{{ project_card(p, steps) }}{% endfor %}
@@ -249,7 +249,7 @@
 {% endmacro %}
 
 {# A task's category, the box before its title (a word or two the title is filed under, shown before it as
-   "Discrete Math: …"): no label; typing offers the ones used before (static/app.js, body[data-categories]). #}
+   "Discrete Math: …"): no label; typing offers the ones used before (static/fields.js, body[data-categories]). #}
 {% macro category_input(value='') %}<input name="category" value="{{ value or '' }}" class="category" placeholder="Category" autocomplete="off" aria-label="Category" title="Category">{% endmacro %}
 
 {# The marks an add line's title can end with (split_title() in gtd/forms.py); shown under task add lines and in capture. #}
@@ -290,7 +290,7 @@
 </{{ tag }}>
 {% endmacro %}
 
-{#- Time entries, each a form saving its start and end as focus leaves the row (static/app.js). The Timer page's
+{#- Time entries, each a form saving its start and end as focus leaves the row (static/misc.js). The Timer page's
    history names each one's task and project and has ▶ to start it again; a task page's (task=False) leaves
    those out: every row is that task's, and its title line has ▶. #}
 {% macro time_entries(entries, task=True) %}

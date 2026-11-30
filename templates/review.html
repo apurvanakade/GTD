@@ -3,7 +3,7 @@
 {% block title %}Weekly review{% endblock %}
 {# The steps are listed by name down the left under their section captions (ticked ones filled, what's left to do
    counted); the chosen step's card is on the right. It ends in Done (tick it and go on to the next step still to do)
-   between links to its neighbours, which ← → follow (static/app.js). #}
+   between links to its neighbours, which ← → follow (static/keys.js). #}
 {%- set todo = {'inbox': counts.inbox, 'overdue': overdue|length, 'projects': unseen(projects), 'someday': unseen(someday)} %}
 {% macro card(key, hint) %}{% set i = steps.index(key) %}
   <li id="{{ key }}" class="step{{ ' on' if key == step }}{{ ' ticked' if key in checked }}">
@@ -21,7 +21,7 @@
   </li>
 {%- endmacro %}
 {#- A project's or someday task's ✓: accent once reviewed this week (seen()), when a click undoes it
-   (toggle_reviewed()). static/app.js posts it in the background and marks it in place, so the list neither reloads
+   (toggle_reviewed()). static/misc.js posts it in the background and marks it in place, so the list neither reloads
    (nor scrolls) nor reorders. #}
 {% macro tick(on) %}{% set label = 'Reviewed this week (click to undo)' if on else 'Mark reviewed' %}<button class="icon{{ ' seen' if on }}" title="{{ label }}" aria-label="{{ label }}">✓</button>{% endmacro %}
 {#- The scratchpad, one for both loose-ends steps, on the shown card only (one editor on the page): it saves itself

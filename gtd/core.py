@@ -240,3 +240,36 @@ def horizon_url(h):
     if h["level"] in ("goal", "area"):
         return url_for("horizon_view", id=h["id"])
     return url_for("horizons_view", level=h["level"])
+
+
+# static/*.js are ES modules. Each one's URL carries its file's mtime (?v=), through base.html's import map, so a page
+# loads every module from the same deploy: a module cached from before one can't run beside the new ones. What a
+# stamped URL serves never changes, so the browser keeps it (STAMPED_MAX_AGE) instead of asking again on every page;
+# the modules then run as soon as the page is in, as the plain scripts did. The pages that load their own
+# (move_panel()'s move.js, calendar.html's calendar.js) aren't preloaded everywhere.
+OWN_PAGES = ("move.js", "calendar.js")
+STAMPED_MAX_AGE = 365 * 24 * 3600
+
+
+def send_file_max_age(_filename):
+    """How long the browser keeps a static file: a stamped one (?v=) a year; anything else is asked for again
+    (Flask's default, a conditional request)."""
+    return STAMPED_MAX_AGE if request.args.get("v") else None
+
+
+app.get_send_file_max_age = send_file_max_age
+
+
+@app.template_global()
+def js_url(name):
+    """A static module's URL, stamped with its file's mtime."""
+    return url_for("static", filename=name, v=int(os.path.getmtime(os.path.join(app.static_folder, name))))
+
+
+@app.template_global()
+def js_modules():
+    """base.html's import map, `urls` {plain URL: stamped URL} for every static/*.js, and `preload`, the stamped URLs
+    of what static/app.js imports (every module but OWN_PAGES and app.js itself)."""
+    names = sorted(n for n in os.listdir(app.static_folder) if n.endswith(".js"))
+    urls = {url_for("static", filename=n): js_url(n) for n in names}
+    return {"urls": urls, "preload": [js_url(n) for n in names if n not in (*OWN_PAGES, "app.js")]}

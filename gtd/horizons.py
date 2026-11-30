@@ -165,7 +165,7 @@ def horizon_vision(id):
 
 @app.post("/horizons/<int:id>/balance")
 def horizon_balance(id):
-    """An area's meter, saved as it's dragged (static/app.js); blank clears it."""
+    """An area's meter, saved as it's dragged (static/misc.js); blank clears it."""
     h = db.get_horizon(conn(), id) or abort(404)
     value = request.form.get("balance", "").strip()
     if h["level"] != "area" or value and not (digits(value.removeprefix("-")) and int(value) in BALANCE):

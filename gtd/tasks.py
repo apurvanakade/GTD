@@ -148,14 +148,14 @@ def file_task(c, t, project_id, step=None):
 
 @app.get("/tasks/file-to")
 def file_to():
-    """The File to menu a task row's → opens (file_menu() in _task.html, static/app.js): the drop panel's places, filed
+    """The File to menu a task row's → opens (file_menu() in _task.html, static/filemenu.js): the drop panel's places, filed
     to through task_move()."""
     return render_template("file_menu.html")
 
 
 @app.post("/tasks/to/<any(timer, inbox, next, waiting, someday, done, reference):tab>")
 def task_to_tab(tab):
-    """Open task rows dropped on a nav tab (static/app.js), all or none, as that tab means it: Timer times it (one
+    """Open task rows dropped on a nav tab (static/lists.js), all or none, as that tab means it: Timer times it (one
     task), Inbox sends it back to be clarified (↩), Next and Waiting make it that step, in its project if it has
     one, else H0; Someday makes it an H0 someday task (a tickled one undated, back to sleep), Done completes it,
     Reference files it there. Fetch only: 204, or the flashes as JSON; with `reload` always 204, the flashes waiting
@@ -209,7 +209,7 @@ def task_view(id):
         with db.transaction(c):
             db.update_task(c, id, today=today(), **resolve_project(fields))
         on_calendar(t, db.get_task(c, id))
-        if fetched():  # a field saved in the background: its messages, and how the boxes read (app.js shows them, so
+        if fetched():  # a field saved in the background: its messages, and how the boxes read (static/fields.js shows them, so
             saved = db.get_task(c, id)  # words like "3pm" aren't read again, later, by the next post of this form)
             shown = {"due_date": saved["due_date"], "remind_at": local_minute(saved["remind_at"]), "category": saved["category"]}
             return {"flashes": get_flashed_messages(), "saved": {k: v or "" for k, v in shown.items() if k in fields}}
@@ -268,7 +268,7 @@ def complete_then_project(id):
 @app.post("/tasks/<int:id>/delete")
 def delete(id):
     """Abandons the task (it stays on Done, revivable; its page stays, showing Revive); deleting a done or abandoned
-    task deletes it for good, and from its overlay (a fetch) the overlay then closes (data-close, static/app.js)."""
+    task deletes it for good, and from its overlay (a fetch) the overlay then closes (data-close, static/overlays.js)."""
     c = conn()
     t = db.get_task(c, id)
     if t and t["state"] != "open":
