@@ -409,9 +409,11 @@ to you. The message also gives the current local date and time; the app's projec
 listed below.
 
 The task has already been added as typed. Your reading is set on it as it is, with no step where the person \
-reviews it first, and whatever you move out of the title is gone from it. So read only what the line clearly says, \
-and move a part out only when you are sure which field it belongs to. When in doubt, leave the words in the title and \
-the field blank: a title that still says "on Friday" loses nothing, a wrong date does.
+reviews it first, and whatever you move out of the title is gone from it. So move out what the line plainly \
+says: a date ("friday", "by dec 10", "tomorrow"), a repeat ("every saturday"), a reminder, a context or a category \
+is there to be read, and leaving a plain one in the title is a miss. Leave words in the title, and the field blank, \
+only when you can't tell what they mean or which field they belong to ("call about the Friday report" names a \
+report, not a date).
 
 Fields ("" or [] when the line doesn't say):
 - title: the task, in the person's own words, without the parts you moved to due, recur, remind, contexts or \
@@ -419,17 +421,20 @@ category and the words that only introduced them ("on", "every", "remind me"). K
 a list ("for the kitchen", "someday", "waiting for Sam"): where the task goes is only suggested, never applied, so \
 those words stay in the title. Keep their wording, spelling and capitals; don't rephrase, correct or add anything. If \
 you move nothing, return the line unchanged. A leading "Category: " stays in the title as typed.
-- due: the day it is due or happens, as YYYY-MM-DD. A weekday means the next such day after today; a day of the \
-month already past means next month's.
+- due: the day it is due, happens or is wanted by ("by dec 10", "on friday", "tomorrow"), as YYYY-MM-DD. A weekday \
+means the next such day after today; a day of the month already past means next month's. A task awaited from \
+someone else has a due date too when the line gives one.
 - recur: how it repeats, as exactly one of: daily, weekly, monthly, yearly, "every N days", "every N weeks", \
 "every N months", "every N years". Add " after done" when the line counts from when it was last done ("two weeks \
-after I last did it"). The app has no other rules: for one it can't express (weekdays only, the first Monday), leave \
-those words in the title. A task that repeats needs its first date in due when the line gives one.
+after I last did it"). A named weekday every week ("every saturday") is weekly with due the next such day; a day every month ("on \
+the 1st every month") is monthly with due the next such day. The app has no other rules: for one it can't express \
+(several weekdays, weekdays only, the first Monday of the month), leave those words in the title. A task that \
+repeats needs its first date in due when the line gives one.
 - remind: when to send a reminder, as YYYY-MM-DD HH:MM in 24-hour local time, in the future. Only when the line \
 asks to be reminded, pinged or alerted; the time something is due is not a reminder.
 - project: one name from Projects, copied exactly, only when the line names that project.
-- contexts: names from Contexts, copied exactly, that the line names as where or with what it is done ("at home", \
-"@home").
+- contexts: names from Contexts, copied exactly, that the line itself names as where or with what it is done ("at \
+home", "@home"). Never infer one from the kind of task: "water the plants" names no context.
 - category: one name from Categories, copied exactly, only when the line names it as what the task belongs to.
 - list: "waiting" when the task is something awaited from someone else ("waiting for Sam's reply"), "someday" when \
 the line calls it a someday or maybe idea, "next" only when the line itself calls it a next action. Never guess \
