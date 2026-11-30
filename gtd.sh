@@ -51,7 +51,7 @@ fi
 
 # Stale if the code changed since the server started (or we didn't start it).
 stale() {
-  [[ ! -e $stamp ]] || [[ -n $(find "$dir"/*.py "$dir"/templates "$dir"/static -newer "$stamp" -print -quit) ]]
+  [[ ! -e $stamp ]] || [[ -n $(find "$dir"/*.py "$dir"/db/*.py "$dir"/templates "$dir"/static -newer "$stamp" -print -quit) ]]
 }
 
 running && stale && stop
