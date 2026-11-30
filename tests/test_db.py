@@ -1,5 +1,7 @@
 import os
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -47,16 +49,14 @@ def test_an_old_database_missing_a_column_fails_at_connect(tmp_path):
         db.connect(str(path))
 
 
-def test_default_db_path_sits_next_to_the_code(monkeypatch):
-    import importlib
-    monkeypatch.delenv("GTD_DB", raising=False)
-    try:
-        assert importlib.reload(db).DB_PATH == os.path.join(os.path.dirname(os.path.abspath(db.__file__)), "gtd.db")
-        monkeypatch.setenv("GTD_DB", "/var/lib/apps/gtd/gtd.db")
-        assert importlib.reload(db).DB_PATH == "/var/lib/apps/gtd/gtd.db"
-    finally:
-        monkeypatch.undo()
-        importlib.reload(db)
+def test_default_db_path_sits_next_to_the_code(tmp_path):
+    """Read at import, so in a fresh interpreter, run from elsewhere: next to app.py, not in db/ or the cwd."""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {k: v for k, v in os.environ.items() if k != "GTD_DB"} | {"PYTHONPATH": root}
+    path = lambda env: subprocess.run([sys.executable, "-c", "import db; print(db.DB_PATH)"], cwd=tmp_path, env=env,
+                                      capture_output=True, text=True, check=True).stdout.strip()
+    assert path(env) == os.path.join(root, "gtd.db")
+    assert path(env | {"GTD_DB": "/var/lib/apps/gtd/gtd.db"}) == "/var/lib/apps/gtd/gtd.db"
 
 
 def test_connect_uses_wal_and_waits_for_locks(tmp_path):
@@ -86,7 +86,7 @@ def test_a_failed_complete_changes_nothing(client, conn, monkeypatch):
 
     def boom(*a, **k):
         raise RuntimeError("disk full")
-    monkeypatch.setattr(db, "add_task", boom)
+    monkeypatch.setattr(db.tasks, "add_task", boom)
     with pytest.raises(RuntimeError):
         db.complete_task(conn, tid, TODAY)
     monkeypatch.undo()

@@ -74,13 +74,13 @@ def test_projects_take_several_next_actions(client, conn):
     client.post(f"/tasks/{c['id']}/make-next")
     assert [db.get_task(conn, i)["step"] for i in (a, b, c["id"])] == ["next"] * 3
     client.post(f"/tasks/{b}/make-later")
-    assert db.get_task(conn, b)["step"] == "later" and db.has_next(conn, pid)
+    assert db.get_task(conn, b)["step"] == "later" and "next" in [s["step"] for s in db.project_tasks(conn, pid)]
     page = client.get(f"/projects/{pid}?embed=overlay").get_data(as_text=True)
     assert f'action="/tasks/{a}/make-later"' in page and f'action="/tasks/{b}/make-next"' in page
     # finishing its last next action leaves the project stalled (⚠), for you to pick the next one
     for t in (a, c["id"]):
         assert client.post(f"/tasks/{t}/complete", headers={"X-Requested-With": "fetch"}).status_code == 204
-    assert not db.has_next(conn, pid) and [p["title"] for p in db.stalled_projects(conn)] == ["P"]
+    assert [p["title"] for p in db.projects(conn) if p["stalled"]] == ["P"]
 
 
 def test_done_then_pick_next(client, conn):
@@ -117,7 +117,7 @@ def test_a_project_waits_on_a_waiting_step_not_a_status(client, conn):
     client.post(f"/tasks/{wait}/complete", headers={"X-Requested-With": "fetch"})
     p = db.get_project(conn, pid)  # nothing moves it now: neither a next action nor a waiting-for
     assert (p["stalled"], p["warning"]) == (1, "No next action, no desired outcome")
-    assert [p["title"] for p in db.stalled_projects(conn)] == ["Visa"]
+    assert [p["title"] for p in db.projects(conn) if p["stalled"]] == ["Visa"]
 
 
 def test_waiting_steps_can_be_made_next(client, conn):
@@ -638,7 +638,6 @@ def test_projects_know_when_they_are_stalled(conn):
     db.close_project(conn, closed, "done")
     rows = {p["title"]: p for p in db.projects(conn)}
     assert (rows["stuck"]["stalled"], rows["going"]["stalled"], rows["parked"]["stalled"]) == (1, 0, 0)
-    assert [p["id"] for p in db.stalled_projects(conn)] == [stuck]
     assert db.get_project(conn, closed)["stalled"] == 0
 
 

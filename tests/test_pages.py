@@ -8,6 +8,8 @@ import pytest
 import db
 from conftest import FETCH, NOW, TODAY, seed
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the app's folder
+
 
 def test_crosslinks(client, conn):
     pid = db.add_project(conn, "Garden")
@@ -355,8 +357,8 @@ def test_search_lists_projects_and_task_rows(client, conn):
 
 
 def test_style_has_no_dead_or_undefined_variables():
-    css = open(os.path.join(os.path.dirname(db.__file__), "static", "style.css")).read()
-    templates = os.path.join(os.path.dirname(db.__file__), "templates")
+    css = open(os.path.join(ROOT, "static", "style.css")).read()
+    templates = os.path.join(ROOT, "templates")
     inline = "".join(open(os.path.join(templates, f)).read() for f in os.listdir(templates))
     defined = set(re.findall(r"(--[\w-]+):", css)) | set(re.findall(r'style="(--[\w-]+):', inline))  # set per element
     used = set(re.findall(r"var\((--[\w-]+)", css))

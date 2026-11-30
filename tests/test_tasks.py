@@ -30,7 +30,7 @@ def test_recurring_next_step_comes_back_as_later(client, conn):
     assert db.next_list(conn) == []
     (new,) = db.project_tasks(conn, pid)
     assert (new["step"], new["due_date"]) == ("later", "2026-10-29")
-    assert not db.has_next(conn, pid)  # stalled until you pick one
+    assert db.get_project(conn, pid)["stalled"]  # until you pick one
 
 
 def test_recurring_waiting_step_and_h0_task_keep_their_place(db_conn):
@@ -234,7 +234,7 @@ def test_next_lists_only_what_can_be_done_now(client, conn):
     assert re.findall(r'class="title"[^>]*>([^<]*)<', html) == ["step", "free"]  # newest first until dragged
     assert '<details class="band"' not in html and html.count('data-reorder="/tasks/order"') == 1
     assert [t["title"] for t in db.next_list(conn)] == ["step", "free"]
-    assert db.stalled_projects(conn) == []  # a dated next action is still its project's next
+    assert not any(p["stalled"] for p in db.projects(conn))  # a dated next action is still its project's next
     month = client.get("/calendar?m=2026-10").get_data(as_text=True)
     assert all(t in month for t in ("od", "td", "wk", "weekly"))
     assert "dated step" in client.get("/calendar?m=2026-11").get_data(as_text=True)
@@ -683,7 +683,7 @@ def test_dragging_moves_any_open_task_between_projects(client, conn):
     # A next action lands as a later step: B keeps its own next, A stalls until you pick one.
     assert move(nxt, str(b)) == 204
     assert (db.get_task(conn, nxt)["project_id"], db.get_task(conn, nxt)["step"]) == (b, "later")
-    assert db.get_task(conn, b_next)["step"] == "next" and not db.has_next(conn, a)
+    assert db.get_task(conn, b_next)["step"] == "next" and "next" not in [s["step"] for s in db.project_tasks(conn, a)]
     # A waiting step stays waiting, so it stays on the Waiting list.
     assert move(wait, str(b)) == 204
     assert (db.get_task(conn, wait)["project_id"], db.get_task(conn, wait)["step"]) == (b, "waiting")
@@ -974,7 +974,7 @@ def test_completing_a_repeat_twice_at_once_spawns_one_instance(db_conn, monkeypa
     tid = db.add_task(db_conn, "water", ground=1, recur="weekly", due_date="2026-10-01")
     stale = db.get_task(db_conn, tid)  # what a second, concurrent request read before the first wrote
     db.complete_task(db_conn, tid, TODAY)
-    monkeypatch.setattr(db, "get_task", lambda c, id: stale)
+    monkeypatch.setattr(db.tasks, "get_task", lambda c, id: stale)
     assert db.complete_task(db_conn, tid, TODAY) is None
     monkeypatch.undo()
     assert db_conn.execute("SELECT count(*) FROM tasks WHERE title = 'water'").fetchone()[0] == 2
