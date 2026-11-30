@@ -1,5 +1,7 @@
 import json
+import re
 import sys
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,10 +21,15 @@ NOW = datetime(2026, 10, 22, 16, 0, tzinfo=timezone.utc)
 
 @pytest.fixture
 def client(tmp_path):
+    config, undefined = dict(app.config), app.jinja_env.undefined
     app.config.update(TESTING=True, DB_PATH=str(tmp_path / "t.db"), TODAY=TODAY, NOW=NOW)
     app.jinja_env.undefined = jinja2.StrictUndefined  # a typo in a template fails instead of rendering blank
     with app.test_client() as c:
         yield c
+    db_path = app.config["DB_PATH"]
+    app.config.clear()
+    app.config.update(config, DB_PATH=db_path)  # a late request (live server, background thread) still lands in a throwaway DB
+    app.jinja_env.undefined = undefined
 
 
 @pytest.fixture(autouse=True)
@@ -63,10 +70,17 @@ def fake_ai(monkeypatch):
 
 
 @pytest.fixture
-def conn(client):
-    c = db.connect(app.config["DB_PATH"])
+def db_conn(tmp_path):
+    """A connection to a fresh DB, for tests of `db` alone: the same file `client` serves."""
+    c = db.connect(str(tmp_path / "t.db"))
     yield c
     c.close()
+
+
+@pytest.fixture
+def conn(client, db_conn):
+    """A second connection to the client's DB, for asserting through `db.*`."""
+    return db_conn
 
 
 def someday(c, title, due_date=None, **fields):
@@ -76,6 +90,74 @@ def someday(c, title, due_date=None, **fields):
     if due_date:
         db.update_task(c, id, due_date=due_date)
     return id
+
+
+def h0_next(conn):
+    """Every open H0 next action, repeats not yet due included."""
+    return [t for t in db.tasks_with_step(conn, "next") if t["ground"]]
+
+
+OUT_OF_RANGE = ("in 99999999999 days", "in 99999 weeks", "in 999999 years", "in " + "9" * 5000 + " days", "9999-12-31", "12/31/9999")
+
+
+@pytest.fixture
+def new_york(monkeypatch):
+    """Local time is the VM's zone, so event times are deterministic."""
+    monkeypatch.setenv("TZ", "America/New_York")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+def horizon_card(html):
+    """The one Horizons card shown: its key and its HTML, less its guide (whose prose names areas and projects)."""
+    m = re.search(r'<li id="(\w+)" class="step on">(.*)</li>\s*</ol>', html, re.S)
+    return m and m.group(1), m and re.sub(r'<dialog class="guide-dialog".*?</dialog>', "", m.group(2), flags=re.S)
+
+
+def iso(dt):
+    return dt.isoformat(timespec="seconds")
+
+
+def preset(form):
+    """An add form's File to and Step as it's shown: each select's selected option, the Step only when enabled."""
+    out = {}
+    for name in ("project_id", "step"):
+        s = re.search(rf'<select name="{name}"([^>]*)>(.*?)</select>', form, re.S)
+        if s and "disabled" not in s.group(1):
+            o = re.search(r'<option(?: value="([^"]*)")? selected>([^<]*)', s.group(2)) \
+                or re.search(r'<option(?: value="([^"]*)")?>([^<]*)', s.group(2))  # none selected: the first
+            out[name] = o.group(1) if o.group(1) is not None else o.group(2)
+    return out
+
+
+def step_card(html, step):
+    """The one review step shown, and its key."""
+    m = re.search(r'<li id="(\w+)" class="step on[^"]*">(.*?)</li>\s*(?=<li id=|</ol>)', html, re.S)
+    return m and m.group(1), m and m.group(2)
+
+
+FETCH = {"X-Requested-With": "fetch"}
+
+
+def local(iso):
+    """A stored UTC time as a naive local datetime, so assertions hold in any timezone."""
+    return datetime.fromisoformat(iso).astimezone().replace(tzinfo=None)
+
+
+def chips(page):
+    """The titles of a goal's or area's linked records, by kind: {"goal": [...], "project": [...], "task": [...]}."""
+    out = {}
+    for kind, body in re.findall(r'<form[^>]*class="chip[^"]*">\s*<input type="hidden" name="kind" value="(\w+)">(.*?)</form>', page, re.S):
+        out.setdefault(kind, []).append(re.search(r'<a [^>]*>(?:⚠ )?([^<]*)</a>', body).group(1))
+    return out
+
+
+def card(html, step):
+    """A review step's card."""
+    return re.search(rf'<li id="{step}".*?</li>\s*(?=<li id=|</ol>)', html, re.S).group(0)
+
 
 
 def seed(c):
