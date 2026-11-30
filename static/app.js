@@ -72,7 +72,7 @@ async function fileTasks(url, rows, data) {
   refreshNav();
   if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}  // saved: only a message is lost
 }
-// While Claude is asked (smart add, Suggest, the review's summary), a small ✻ turns at the window's top right
+// While Claude is asked (smart add, Suggest, the review's summary), a small ✻ turns at the window's top left
 // (`.asking`, a manual popover, so it shows above any open overlay); it goes once every question is answered. A frame
 // asks the page around it to show it, and lets go when it's left (a frame's promise never settles once it is).
 // asking(promise) returns the promise.
