@@ -185,6 +185,57 @@ def test_steps_only_exist_in_projects_and_h0(conn):
             conn.execute(sql, (h0,))
 
 
+def _row(project_id=None, ground=0, step=None, due_date=None):
+    """A current task as _fit_step() reads it."""
+    return {"project_id": project_id, "ground": ground, "step": step, "due_date": due_date}
+
+
+@pytest.mark.parametrize("fields, current, want", [
+    # The inbox: no step, whatever is given.
+    pytest.param({"step": "next"}, None, {"step": None}, id="new inbox item drops a step"),
+    pytest.param({"title": "y"}, _row(), {"title": "y", "step": None}, id="inbox item stays stepless"),
+    pytest.param({"project_id": None, "ground": 0}, _row(5, 0, "next"), {"project_id": None, "ground": 0, "step": None},
+                 id="leaving a project for the inbox"),
+    # H0: next unless told, or already, waiting or someday.
+    pytest.param({"ground": 1}, None, {"ground": 1, "step": "next"}, id="new H0 task is next"),
+    pytest.param({"ground": 1, "step": "waiting"}, None, {"ground": 1, "step": "waiting"}, id="new H0 waiting"),
+    pytest.param({"ground": 1, "step": "later"}, None, {"ground": 1, "step": "next"}, id="H0 has no later"),
+    pytest.param({"project_id": None, "ground": 1}, _row(5, 0, "later"), {"project_id": None, "ground": 1, "step": "next"},
+                 id="later step into H0 is next"),
+    pytest.param({"project_id": None, "ground": 1}, _row(5, 0, "waiting"),
+                 {"project_id": None, "ground": 1, "step": "waiting"}, id="waiting step into H0 stays waiting"),
+    pytest.param({"title": "y"}, _row(None, 1, "someday"), {"title": "y", "step": "someday"}, id="H0 someday stays"),
+    # Someday's date is its tickler: one made or becoming someday drops a date already come.
+    pytest.param({"ground": 1, "step": "someday", "due_date": "2026-10-22"}, None,
+                 {"ground": 1, "step": "someday", "due_date": None}, id="new someday drops today"),
+    pytest.param({"ground": 1, "step": "someday", "due_date": "2026-10-23"}, None,
+                 {"ground": 1, "step": "someday", "due_date": "2026-10-23"}, id="new someday keeps tomorrow"),
+    pytest.param({"step": "someday"}, _row(None, 1, "next", "2026-10-01"), {"step": "someday", "due_date": None},
+                 id="becoming someday drops a past date"),
+    pytest.param({"due_date": "2026-10-01"}, _row(None, 1, "someday", "2026-11-01"),
+                 {"due_date": "2026-10-01", "step": "someday"}, id="already someday keeps a past date"),
+    # A project: a later step unless told, or already waiting; never someday; leaves H0.
+    pytest.param({"project_id": 5}, None, {"project_id": 5, "ground": 0, "step": "later"}, id="new step is later"),
+    pytest.param({"project_id": 5, "step": "next"}, None, {"project_id": 5, "ground": 0, "step": "next"}, id="new step told next"),
+    pytest.param({"project_id": 5, "step": "someday"}, None, {"project_id": 5, "ground": 0, "step": "later"}, id="project has no someday"),
+    pytest.param({"project_id": 5}, _row(None, 1, "next"), {"project_id": 5, "ground": 0, "step": "later"},
+                 id="H0 next into a project is later"),
+    pytest.param({"project_id": 5}, _row(None, 1, "waiting"), {"project_id": 5, "ground": 0, "step": "waiting"},
+                 id="H0 waiting into a project stays waiting"),
+    pytest.param({"project_id": 5, "step": "someday"}, _row(None, 1, "someday"), {"project_id": 5, "ground": 0, "step": "later"},
+                 id="H0 someday into a project is later"),
+    pytest.param({"project_id": 6}, _row(5, 0, "next"), {"project_id": 6, "ground": 0, "step": "later"},
+                 id="next step to another project is later"),
+    pytest.param({"project_id": 6, "step": "next"}, _row(5, 0, "later"), {"project_id": 6, "ground": 0, "step": "next"},
+                 id="moved and told next"),
+    pytest.param({"project_id": 5}, _row(5, 0, "next"), {"project_id": 5, "ground": 0}, id="same project keeps its step"),
+    pytest.param({"step": ""}, _row(5, 0, "waiting"), {}, id="blank step keeps the current one"),
+    pytest.param({"title": "y"}, _row(5, 0, "next"), {"title": "y"}, id="other fields leave the step alone"),
+])
+def test_fit_step(fields, current, want):
+    assert db._fit_step(dict(fields), current, TODAY) == want
+
+
 def test_task_lists_keep_a_dragged_order(client, conn):
     """Inbox, Next, Waiting and Someday: new arrivals on top, then as dragged; a waiting step's place on Waiting is
     its own, apart from its place in its project."""
