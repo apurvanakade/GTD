@@ -26,8 +26,9 @@ def client(tmp_path):
     app.jinja_env.undefined = jinja2.StrictUndefined  # a typo in a template fails instead of rendering blank
     with app.test_client() as c:
         yield c
+    db_path = app.config["DB_PATH"]
     app.config.clear()
-    app.config.update(config)
+    app.config.update(config, DB_PATH=db_path)  # a late request (live server, background thread) still lands in a throwaway DB
     app.jinja_env.undefined = undefined
 
 
