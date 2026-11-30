@@ -55,7 +55,7 @@ def same_origin_only():
 CAPTURE_VIEWS = {"inbox": ("", None), "next_view": ("h0", "next"), "waiting": ("h0", "waiting"),
                  "someday": ("h0", "someday")}
 
-# The context filter: the checkboxes on Site info (static/app.js), kept in the `contexts` cookie as ids joined by "-".
+# The context filter: the checkboxes on Site info (static/filter.js), kept in the `contexts` cookie as ids joined by "-".
 # It holds across pages but only thins the working lists: Next, Waiting and the Calendar. Not the Inbox,
 # where everything lands, nor Someday (its ideas aren't picked by context; a task's contexts are kept), the project pages, the review or the nav's dots.
 FILTERED_VIEWS = ("next_view", "waiting", "calendar_view")
@@ -127,7 +127,7 @@ def new_project_made(title, **fields):
 @app.after_request
 def projects_changed(r):
     """The page's project lists (project_select(), project_targets(), file_menu()) are stale once a project is made in the
-    background: the header has refreshProjects() in static/app.js redraw them all."""
+    background: the header has refreshProjects() in static/net.js redraw them all."""
     if g.get("projects_changed"):
         r.headers["X-Projects-Changed"] = "1"
     return r
@@ -240,3 +240,36 @@ def horizon_url(h):
     if h["level"] in ("goal", "area"):
         return url_for("horizon_view", id=h["id"])
     return url_for("horizons_view", level=h["level"])
+
+
+# static/*.js are ES modules. Each one's URL carries its file's mtime (?v=), through base.html's import map, so a page
+# loads every module from the same deploy: a module cached from before one can't run beside the new ones. What a
+# stamped URL serves never changes, so the browser keeps it (STAMPED_MAX_AGE) instead of asking again on every page;
+# the modules then run as soon as the page is in, as the plain scripts did. The pages that load their own
+# (move_panel()'s move.js, calendar.html's calendar.js) aren't preloaded everywhere.
+OWN_PAGES = ("move.js", "calendar.js")
+STAMPED_MAX_AGE = 365 * 24 * 3600
+
+
+def send_file_max_age(_filename):
+    """How long the browser keeps a static file: a stamped one (?v=) a year; anything else is asked for again
+    (Flask's default, a conditional request)."""
+    return STAMPED_MAX_AGE if request.args.get("v") else None
+
+
+app.get_send_file_max_age = send_file_max_age
+
+
+@app.template_global()
+def js_url(name):
+    """A static module's URL, stamped with its file's mtime."""
+    return url_for("static", filename=name, v=int(os.path.getmtime(os.path.join(app.static_folder, name))))
+
+
+@app.template_global()
+def js_modules():
+    """base.html's import map, `urls` {plain URL: stamped URL} for every static/*.js, and `preload`, the stamped URLs
+    of what static/app.js imports (every module but OWN_PAGES and app.js itself)."""
+    names = sorted(n for n in os.listdir(app.static_folder) if n.endswith(".js"))
+    urls = {url_for("static", filename=n): js_url(n) for n in names}
+    return {"urls": urls, "preload": [js_url(n) for n in names if n not in (*OWN_PAGES, "app.js")]}

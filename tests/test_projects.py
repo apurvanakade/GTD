@@ -393,7 +393,7 @@ def test_a_revived_project_goes_to_the_top_without_its_completion(db_conn):
 
 
 def test_a_project_dropped_on_done_closes_it(client, conn):
-    """A project row dropped on Done (static/app.js) posts its ✓ in the background: done, its open steps too."""
+    """A project row dropped on Done (static/lists.js) posts its ✓ in the background: done, its open steps too."""
     p = db.add_project(conn, "P")
     step = db.add_task(conn, "s", project_id=p, step="next")
     r = client.post(f"/projects/{p}/done", headers=FETCH)

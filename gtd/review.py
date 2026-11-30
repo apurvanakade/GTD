@@ -151,7 +151,7 @@ def shown_summary(saved):
 
 @app.post("/review/summary")
 def review_summary():
-    """The Review page's summary block (static/app.js, with an API key only), as HTML: this week's, written now if
+    """The Review page's summary block (static/misc.js, with an API key only), as HTML: this week's, written now if
     there is none yet, or again with `fresh` (its ↻). 204 when there's no answer: the page keeps what it shows. After
     no answer the page's own asking waits SUMMARY_RETRY; ↻ always asks."""
     fresh = bool(request.form.get("fresh"))
@@ -181,7 +181,7 @@ def toggle_reviewed(id, table):
             while seen_at(db.unmark_reviewed(c, id, table)):
                 pass
     at = db.reviewed_at(c, id, table)
-    return {"seen": seen_at(at), "ago": ago(at)}  # for app.js, which marks it in place
+    return {"seen": seen_at(at), "ago": ago(at)}  # for static/misc.js, which marks it in place
 
 
 def unseen(rows):

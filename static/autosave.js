@@ -5,9 +5,12 @@
 // The server leaves title and notes to this: any other submit of the form (a select, ✓, ▶) saves them here first,
 // and Enter in the title just saves.
 // autosaved() saves every form's now (an overlay calls it in its frame before closing or moving on) and waits for the other
-// fields' background save (app.js): true once all is saved.
+// fields' background save (fields.js): true once all is saved.
+import {changed, toast} from './net.js';
+import {fieldsSaved} from './fields.js';
+
 const savers = [];
-function autosaved() { return Promise.all([fieldsSaved, ...savers.map(s => s())]).then(([, ...ok]) => ok.every(Boolean)); }
+export function autosaved() { return Promise.all([fieldsSaved, ...savers.map(s => s())]).then(([, ...ok]) => ok.every(Boolean)); }
 document.querySelectorAll("form[data-autosave]").forEach(form => {
   const url = form.dataset.autosave, status = form.querySelector(".autosave");
   const fields = ["title", "notes"].map(n => form.elements[n]).filter(Boolean);
@@ -41,7 +44,7 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
         if (r.status >= 400 && r.status < 500) { refuse(r.status); return true; }
         if (!r.ok) throw new Error(r.status);
         Object.assign(base, sent);
-        changed();  // app.js: in a task's overlay, the page under it reloads on closing
+        changed();  // in a task's overlay, the page under it reloads on closing
         status.textContent = "Saved";
         return true;
       })
@@ -148,3 +151,4 @@ document.querySelectorAll("form[data-autosave]").forEach(form => {
   addEventListener("focus", refresh);
   document.addEventListener("visibilitychange", () => { if (document.hidden) save(true); else refresh(); });
 });
+window.autosaved = autosaved;  // an overlay calls it in its frame (overlays.js frameSaved())

@@ -8,7 +8,12 @@
   if (localStorage.panel === '1') document.documentElement.classList.add('pinned-panel'); } catch (e) {}</script>
 <link rel="icon" href="{{ url_for('static', filename='favicon.svg') }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-{#- A record's parent, where Ctrl+↑ goes (app.js): a step's project, a project's list, a horizon's card… #}
+{#- The JS modules (static/app.js and what it imports): each URL stamped with its file's mtime, so a page's modules all
+   come from one deploy; preloaded, so they're fetched side by side (js_modules() in gtd/core.py). #}
+{% set modules = js_modules() %}<script type="importmap">{{ {'imports': modules.urls}|tojson }}</script>
+{% for url in modules.preload %}<link rel="modulepreload" href="{{ url }}">
+{% endfor %}
+{#- A record's parent, where Ctrl+↑ goes (static/overlays.js): a step's project, a project's list, a horizon's card… #}
 {% if up is defined %}<link rel="up" href="{{ up }}">{% endif %}
 </head>
 <body{% set read = reads() %}{% if read %} data-read="{{ read|join(' ') }}"{% endif %}{% if embed %} class="embed"{% endif %} data-contexts="{{ contexts|map(attribute='name')|join(' ') }}" data-categories="{{ categories|tojson|forceescape }}" data-filing="{{ filing_rules()|tojson|forceescape }}">
@@ -54,7 +59,7 @@
   <div class="info">
     <section>
       {#- Made by first use (@name in a title, a task's picker). A tick filters Next, Waiting and the Calendar at
-          once; the name saves when left, ✕ asks first (static/app.js). No forms, so nothing here is a page's add line. #}
+          once; the name saves when left, ✕ asks first (static/filter.js). No forms, so nothing here is a page's add line. #}
       <h3>Contexts <button type="button" class="ctx-clear"{% if not filter_ids %} hidden{% endif %}>Show all</button></h3>
       {% if contexts %}<ul class="context-list" data-reorder="{{ url_for('contexts_order') }}">
         {% for x in contexts %}<li data-id="{{ x.id }}">
@@ -97,7 +102,7 @@
   </div>
 </dialog>
 {#- The context menu, on a filtered page: the chip's (and @'s) quick filter, a popover under the chip, so the list stays
-    in view as it thins. A word turns its context on or off at once, as Site info's ticks do (static/app.js). #}
+    in view as it thins. A word turns its context on or off at once, as Site info's ticks do (static/filter.js). #}
 {% if filtered_view and contexts %}<div class="ctx-menu" popover role="menu" aria-label="Filter by context">
   {% for x in contexts %}<button type="button" class="ctx-pick" role="menuitemcheckbox" data-id="{{ x.id }}" aria-checked="{{ 'true' if x.id in filter_ids else 'false' }}"><kbd>{{ loop.index if loop.index < 10 }}</kbd><span class="name">@{{ x.name }}</span><span class="count" title="On this page">{{ page_counts.get(x.id, '') }}</span></button>
   {% endfor %}<button type="button" class="ctx-all"{% if not filter_ids %} hidden{% endif %}><kbd>0</kbd><span class="name">Show all</span></button>
@@ -110,7 +115,7 @@
     <p class="row"><button class="primary">Add</button> <button type="submit" formmethod="dialog" formnovalidate>Cancel</button></p>
   </form>
 </dialog>
-{#- Every task, project, horizon and reference item opens in an overlay over the page it was clicked on (static/app.js
+{#- Every task, project, horizon and reference item opens in an overlay over the page it was clicked on (static/overlays.js
     makes them); ?project=, ?task=… open the page with theirs. #}
 {% for src in overlays %}<dialog class="overlay" tabindex="-1"><button type="button" class="close icon" title="Close (Esc)" aria-label="Close">×</button><iframe title="Overlay" src="{{ src }}"></iframe></dialog>
 {% endfor %}
@@ -131,8 +136,6 @@
 <script>
 const GO = {{ '{' }}{% for key, url, label in go_keys %}{{ key|tojson }}: {{ url|tojson }},{% endfor %}{{ '}' }};
 </script>
-<script src="{{ url_for('static', filename='app.js') }}"></script>
-<script src="{{ url_for('static', filename='notes.js') }}"></script>
-<script src="{{ url_for('static', filename='autosave.js') }}"></script>
+<script type="module" src="{{ js_url('app.js') }}"></script>
 </body>
 </html>

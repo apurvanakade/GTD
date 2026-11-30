@@ -168,7 +168,7 @@ def test_review_projects_step(client, conn):
     r = client.post(f"/projects/{stuck}/reviewed", headers={"Referer": "/review?step=projects"})
     assert r.status_code == 302 and r.location.endswith("/review?step=projects")
     assert db.get_project(conn, stuck)["reviewed_at"] == db.iso(NOW)
-    assert client.post(f"/projects/{fresh}/reviewed", headers=FETCH).json == {"seen": True, "ago": "today"}  # for app.js
+    assert client.post(f"/projects/{fresh}/reviewed", headers=FETCH).json == {"seen": True, "ago": "today"}  # for static/misc.js
     assert db.get_project(conn, fresh)["reviewed_at"] == db.iso(NOW)
     # A blue ✓ again undoes it: the review before comes back, or none.
     assert client.post(f"/projects/{seen}/reviewed", headers=FETCH).json == {"seen": False, "ago": "never"}
@@ -221,7 +221,7 @@ def test_review_someday_step_lists_tasks_and_hides_tickled_ones(client, conn):
     r = client.post(f"/tasks/{never}/reviewed", headers={"Referer": "/review?step=someday"})
     assert r.location.endswith("/review?step=someday")
     assert next(t for t in db.someday_tasks(conn) if t["id"] == never)["reviewed_at"] == db.iso(NOW)
-    assert client.post(f"/tasks/{old}/reviewed", headers=FETCH).json == {"seen": True, "ago": "today"}  # for app.js
+    assert client.post(f"/tasks/{old}/reviewed", headers=FETCH).json == {"seen": True, "ago": "today"}  # for static/misc.js
     reviewed = lambda id: next(t for t in db.someday_tasks(conn) if t["id"] == id)["reviewed_at"]
     assert reviewed(old) == db.iso(NOW)
     assert client.post(f"/tasks/{old}/reviewed", headers=FETCH).json == {"seen": False, "ago": "5w ago"}  # undone

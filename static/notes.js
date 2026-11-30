@@ -3,6 +3,7 @@
 // contenteditable .md-editor that writes back into it, so the form still submits the textarea. The rendered HTML's textContent must equal the raw text exactly
 // (markup only wraps, never adds or removes characters), because the caret is tracked as plain-text offsets.
 // A toolbar (shown while the editor has focus) adds formatting and checklists; a checklist's boxes tick with a click.
+import {recordOf} from './overlays.js';
 
 // --- Markdown highlighting ---
 const esc = s => s.replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" })[c]);
@@ -433,7 +434,7 @@ function editor(ta) {
   ed.addEventListener("compositionstart", () => { composing = true; });
   ed.addEventListener("compositionend", () => { composing = false; edited(); });
   ed.addEventListener("input", () => { if (!composing) edited(); });
-  // Left changed: the textarea's change event, as a textarea of its own would fire (app.js saves a
+  // Left changed: the textarea's change event, as a textarea of its own would fire (fields.js saves a
   // form[data-background] on it).
   let focusText = start;
   ed.addEventListener("focus", () => { focusText = ta.value; });
@@ -480,7 +481,7 @@ function editor(ta) {
     const a = e.target.closest("a");
     if (!a || !(e.metaKey || e.ctrlKey || matchMedia("(pointer: coarse)").matches)) return;
     e.preventDefault();
-    const path = recordOf(a.href);  // app.js: a record opens in its overlay, another page of the app in its place
+    const path = recordOf(a.href);  // a record opens in its overlay, another page of the app in its place
     if (path && top.overlays) top.overlays.open(path);
     else if (a.getAttribute("href").startsWith("/")) top.location.href = a.href;
     else window.open(a.href, "_blank", "noopener");
