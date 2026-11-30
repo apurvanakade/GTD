@@ -308,22 +308,13 @@ document.addEventListener('click', e => {
 // Capture goes to the Inbox page's own box, or elsewhere (or over an overlay) to the dialog. The dialog adds in the
 // background, so whatever is open under it stays as it was.
 function capture() {
-  const inline = !document.querySelector('dialog[open]') && document.querySelector('main .capture input[name=category]');
+  const inline = !document.querySelector('dialog[open]') && document.querySelector('main .capture input[name=title]');
   if (inline) return inline.select();
   const dialog = document.querySelector('.capture-dialog');
   if (!dialog.open) dialog.showModal();
-  dialog.querySelector('input[name=category]').select();  // the category box first: Tab goes on to the title
+  dialog.querySelector('input[name=title]').select();  // the title first: Shift+Tab goes back to the category box
 }
 document.querySelector('.add-inbox')?.addEventListener('click', capture);
-// A click on an idle task add line (its category box folded away, style.css) starts in the category box, as capture
-// does; Tab goes on to the title. Once the line is in use, clicks land where they're aimed.
-document.addEventListener('mousedown', e => {
-  const form = e.target.closest?.('form.add');
-  const cat = form?.elements.category;
-  if (!cat || cat.offsetWidth) return;  // folded only while idle
-  e.preventDefault();
-  cat.focus();
-});
 // Smart add (body[data-ai]: the server has an API key). A task add form's first Enter asks /capture/understand how
 // its title reads in plain words ("pay rent on the 1st every month") and puts the answer in the form's own boxes, as
 // title marks would be: the form stays, showing how it was read, and the next Enter adds it. A title with nothing

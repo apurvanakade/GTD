@@ -336,8 +336,8 @@ main > .capture { margin-top: 24px; }  /* first on the page, in the header's pla
 /* A task's category box, before its title (category_input()): short and unlabeled. */
 input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add input.category { padding: 6px 10px; }  /* as tall as the title box beside it */
-/* An idle add line shows no empty category box: it folds to nothing (still focusable; a click on the line lands in it,
-   static/app.js) and opens once the line is in use (the rules below). The negative margin takes back the flex gap. */
+/* An idle add line shows no empty category box: it folds to nothing (still focusable: Shift+Tab from the title
+   reaches it) and opens once the line is in use (the rules below). The negative margin takes back the flex gap. */
 .add:not(:focus-within, :has(:is(input[name="title"], input[name="category"]):not(:placeholder-shown), textarea:not(:placeholder-shown), .contexts :checked, .add-more:active, .task-fields:active)) input.category {
   flex-basis: 0; width: 0; padding: 0; border-width: 0; margin-right: -8px;
 }
