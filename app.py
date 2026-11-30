@@ -437,18 +437,21 @@ asks to be reminded, pinged or alerted; the time something is due is not a remin
 "@home"), or that the task clearly belongs to though the line doesn't name it. A context or category only labels the \
 task and moves it nowhere, so set one whenever it clearly fits; leave it out when you would be guessing.
 - category: one name from Categories, copied exactly, that the line names or the task clearly belongs to ("grade the \
-induction quiz" under a math course). Only words that name it leave the title.
+induction quiz" under a math course). Only words that name it leave the title. When the message gives the task's \
+Category, it has one already: give that one if the line names it, else none; never another.
 - list: "waiting" when the task is something awaited from someone else ("waiting for Sam's reply"), "someday" when \
 the line calls it a someday or maybe idea, "next" only when the line itself calls it a next action. Never guess \
 "next"."""
 
 
-def understand(line):
+def understand(line, category=None):
     """What a line typed as a new task's title says in plain words ("pay rent on the 1st every month"), as the values
     an add form's boxes would take: {title, due_date, recur, remind_at, project_id, step, contexts, category}, only
-    those it says. {} when there's nothing to read out of it, no answer (ai.ask_json()), or an answer with anything in it
-    the app can't set (an unreadable date, an unknown project): its words would be gone from the title, so the line
-    stays as typed. Sent: the line, the time, and the names of the open projects, contexts and categories."""
+    those it says, plus a category or contexts the task clearly belongs to though the line doesn't name them (labels:
+    they move nothing). {} when nothing is read (no field, even if Claude reworded the title), no answer
+    (ai.ask_json()), or an answer with anything in it the app can't set (an unreadable date, an unknown project): its
+    words would be gone from the title, so the line stays as typed. Sent: the line, the time, the task's `category`
+    when it has one (so another isn't guessed), and the names of the open projects, contexts and categories."""
     c = conn()
     projects = {p["title"].lower(): p["id"] for p in reversed(db.open_projects(c))}  # of two alike, the upper one
     contexts = {x["name"].lower(): x["name"] for x in db.contexts(c)}
@@ -456,7 +459,9 @@ def understand(line):
     lists = "\n\n".join(f"{name}:\n" + "\n".join(f"- {v}" for v in sorted(values)) for name, values in (
         ("Projects", [p["title"] for p in db.open_projects(c)]), ("Contexts", contexts.values()),
         ("Categories", categories.values())))
-    a = ai.ask_json(UNDERSTAND, f"Now: {local_now():%A %Y-%m-%d %H:%M}\n<line>{line}</line>", UNDERSTOOD, context=lists)
+    has = f"\nCategory: {category}" if category else ""
+    a = ai.ask_json(UNDERSTAND, f"Now: {local_now():%A %Y-%m-%d %H:%M}{has}\n<line>{line}</line>", UNDERSTOOD,
+                    context=lists)
     if not a or not all(isinstance(a.get(k), str) for k in UNDERSTOOD["required"] if k != "contexts"):
         return {}
     said = {k: " ".join(v.split()) for k, v in a.items() if isinstance(v, str)}
@@ -491,7 +496,7 @@ def understand(line):
         if m[1].lower() != read["category"].lower():  # two categories: the box would leave the lead as words
             return {}
         read["title"] = m[2]  # its box takes it, or the label would say it twice
-    if None in read.values() or len(read) == 1:  # nothing read out of it, even if Claude reworded it
+    if None in read.values() or len(read) == 1:  # no field read (named or a label it belongs to), even if reworded
         return {}
     return read
 
@@ -516,7 +521,7 @@ def task_read(id):
     nothing = {"changed": False, "suggestion": None, "said": [], "flashes": []}
     if len(line) > 500 or TITLE_MARK.search(line):
         return nothing
-    read = understand(line)  # asked outside any transaction: it can take seconds
+    read = understand(line, t["category"])  # asked outside any transaction: it can take seconds
     if not read:
         return nothing
     fields, suggestion = {}, None

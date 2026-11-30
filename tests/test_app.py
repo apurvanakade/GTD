@@ -3993,6 +3993,13 @@ def test_what_the_title_says_wins_over_the_boxes(client, conn, fake_ai):
     t = db.get_task(conn, id)
     assert (t["label"], t["due_date"], t["recur"]) == ("Home: dentist", "2026-10-23", "yearly")
     assert local(t["remind_at"]) == datetime(2026, 10, 23, 8, 0)
+    # Claude is told the box's category, so it doesn't guess another, which would leave the whole line as typed.
+    user = fake_ai.calls[-1]["messages"][0]["content"]
+    assert "Category: Home" in str(user)
+    fake_ai.answer = READ | {"title": "call mum", "due": "2026-10-23"}
+    id, _ = added(client, conn, "call mum friday")
+    read(client, id)
+    assert "Category:" not in str(fake_ai.calls[-1]["messages"][0]["content"])
 
 
 def test_reading_gives_up_quietly(client, conn, fake_ai):
