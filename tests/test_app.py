@@ -788,13 +788,15 @@ def test_reference(client, conn):
     r = client.post("/reference/add", data={"title": "Wifi password"}, headers={"Referer": "/reference"})
     rid = db.references(conn)[0]["id"]
     assert r.headers["Location"].endswith(f"/reference/{rid}")  # a new item opens, to add its details
-    r = client.post(f"/reference/{rid}", data={"title": "Wifi", "notes": "hunter2\nsee https://example.com/a?b=1 and obsidian://open?vault=j"},
-                    headers={"Referer": f"/reference/{rid}"})
+    r = client.post(f"/reference/{rid}", data={"title": "Wifi", "notes": "hunter2"}, headers={"Referer": f"/reference/{rid}"})
     assert r.headers["Location"].endswith(f"/reference/{rid}")  # Save stays on the page
+    assert (db.get_reference(conn, rid)["title"], db.get_reference(conn, rid)["notes"]) == ("Wifi password", "")  # autosave's
+    client.post(f"/autosave/reference/{rid}", data={"title": "Wifi", "base_title": "Wifi password", "base_notes": "",
+                                                    "notes": "hunter2\nsee https://example.com/a?b=1 and obsidian://open?vault=j"})
     assert db.get_reference(conn, rid)["notes"].startswith("hunter2")
     listing = client.get("/reference").get_data(as_text=True)
     assert "Wifi" in listing and "hunter2" in listing  # first line of the notes
-    client.post(f"/reference/{rid}", data={"title": "", "notes": ""})
+    client.post(f"/autosave/reference/{rid}", data={"title": "", "base_title": "Wifi"})
     assert db.get_reference(conn, rid)["title"] == "Wifi"  # a blank title keeps the old one
     assert client.post(f"/reference/{rid}/delete").headers["Location"].endswith("/reference")
     assert db.get_reference(conn, rid) is None
@@ -1207,6 +1209,9 @@ def test_revive_brings_a_closed_task_back_where_it_was(client, conn, close):
     assert db.get_task(conn, loose)["inbox"]  # an inbox item comes back to the inbox
     page = client.get(f"/tasks/{t}?embed=overlay").get_data(as_text=True)
     assert f"/tasks/{t}/complete" in page and f"/tasks/{t}/revive" not in page  # open again: ✓, no ↺
+    client.post(f"/tasks/{t}/revive")  # already open (a stale page): nothing to say
+    assert "Revived." not in client.get("/next").get_data(as_text=True)
+    assert client.post("/tasks/999/revive").status_code == 404
 
 
 def test_reviving_a_done_repeat_takes_back_its_next_instance(client, conn):
@@ -2970,8 +2975,8 @@ def test_closing_a_project_closes_its_open_steps_and_lists_it_on_done(client, co
 @pytest.mark.parametrize("close", ["abandoned", "done"])
 def test_close_and_revive(client, conn, close):
     pid = db.add_project(conn, "P")
-    client.post(f"/projects/{pid}/revive")  # not closed: nothing happens
-    assert db.get_project(conn, pid)["state"] == "open"
+    page = client.post(f"/projects/{pid}/revive", follow_redirects=True).get_data(as_text=True)  # not closed: nothing happens
+    assert db.get_project(conn, pid)["state"] == "open" and "Revived" not in page
     close_via(client, pid, close)
     assert close_via(client, pid, close).status_code == 400  # twice: still the first time
     first = db.get_project(conn, pid)["completed_at"]
@@ -3618,6 +3623,19 @@ def test_tasks_move_to_and_from_someday(client, conn):
     assert db.get_task(conn, a)["step"] == "next"
     client.post("/tasks/move", data={"id": b, "project_id": str(p)}, headers=FETCH)  # or as a project's step
     assert (db.get_task(conn, b)["step"], db.get_task(conn, b)["ground"]) == ("later", 0)
+    # A tickled one (back in the Inbox) goes back to sleep, undated, from the drop panel's Someday as from the nav's.
+    for drop in (lambda id: client.post("/tasks/move", data={"id": id, "project_id": "someday"}, headers=FETCH),
+                 lambda id: client.post("/tasks/to/someday", data={"id": id}, headers=FETCH)):
+        tickled = someday(conn, "tickled", "2026-10-20")
+        assert drop(tickled).status_code == 204
+        t = db.get_task(conn, tickled)
+        assert (t["step"], t["due_date"]) == ("someday", None) and tickled not in [x["id"] for x in db.inbox_list(conn, TODAY)]
+    # Committed to from the Inbox, its tickler (not a due date) goes too, so it isn't overdue at once: on Next, or in a project.
+    for target in ("h0", str(p)):
+        tickled = someday(conn, "tickled", "2026-10-20")
+        client.post("/tasks/move", data={"id": tickled, "project_id": target}, headers=FETCH)
+        assert db.get_task(conn, tickled)["due_date"] is None
+        assert tickled not in [x["id"] for x in db.agenda(conn, TODAY)]
 
 
 def test_tickled_tasks_come_back_to_the_inbox(client, conn):
@@ -4092,6 +4110,7 @@ def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn
     client.post("/capture", data={"title": "call mum tomorrow"}, headers=page)
     client.post("/capture", data={"title": "pay rent ^nov 1"}, headers=page)  # marked by hand: read by its marks
     ids = [t["id"] for t in db.inbox_tasks(conn)]
+    assert "data-read" not in client.get("/inbox", headers=FETCH).get_data(as_text=True)  # a background refetch: not for it
     html = client.get("/inbox").get_data(as_text=True)
     assert f'data-read="{min(ids)}"' in html
     assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # asked for once
@@ -4286,3 +4305,100 @@ def test_review_is_unchanged_without_a_key(client, conn):
     seed(conn)
     assert "review-summary" not in client.get("/review").get_data(as_text=True)
     assert client.post("/review/summary").status_code == 204
+
+
+def test_a_waiting_or_someday_task_doesnt_repeat(client, conn):
+    """A repeat on a waiting or someday task is dropped, and said (as smart add leaves one out): its Repeats box is off."""
+    p = db.add_project(conn, "Boat")
+    add = lambda **f: client.post("/capture", data=f, headers=FETCH).get_json()
+    for i, form in enumerate(({"project_id": "h0", "step": "waiting"}, {"project_id": "h0", "step": "someday"},
+                              {"project_id": str(p), "step": "waiting"})):
+        said = add(title=f"x{i} *weekly", **form)
+        t = conn.execute("SELECT id FROM tasks WHERE title = ?", (f"x{i}",)).fetchone()
+        t = db.get_task(conn, t[0])
+        assert (t["recur"], t["due_date"]) == (None, None), form  # no rule, and no date given for it
+        assert said["warned"] and any("“weekly” dropped" in m for m in said["flashes"]), said
+    add(title="y", recur="monthly", project_id="h0", step="waiting")  # the box too
+    assert db.get_task(conn, conn.execute("SELECT id FROM tasks WHERE title = 'y'").fetchone()[0])["recur"] is None
+    add(title="z *weekly", project_id="h0", step="next")  # a next action keeps it
+    assert db.get_task(conn, conn.execute("SELECT id FROM tasks WHERE title = 'z'").fetchone()[0])["recur"] == "weekly"
+    client.post("/someday/add", data={"title": "idea *weekly"})  # the review's new ideas
+    idea = db.get_task(conn, conn.execute("SELECT id FROM tasks WHERE title = 'idea'").fetchone()[0])
+    assert (idea["step"], idea["recur"]) == ("someday", None)
+    # The task page: a rule posted with a waiting step (a stale form) isn't set; the one it had stays.
+    t = db.add_task(conn, "t", ground=1, step="next")
+    client.post(f"/tasks/{t}", data={"project_id": "h0", "step": "waiting", "recur": "weekly"})
+    assert (db.get_task(conn, t)["step"], db.get_task(conn, t)["recur"]) == ("waiting", None)
+
+
+def test_a_new_project_is_made_in_the_same_transaction_as_its_task(client, conn, monkeypatch):
+    """"＋ New project…" makes the project inside the route's transaction: a failure after it leaves no stray project."""
+    t = db.add_task(conn, "t")
+
+    def broken(*a, **k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(db, "add_task", broken)
+    with pytest.raises(RuntimeError):
+        client.post("/capture", data={"title": "x", "project_id": "__new__", "new_project": "Ghost"})
+    monkeypatch.setattr(db, "update_task", broken)
+    with pytest.raises(RuntimeError):
+        client.post(f"/tasks/{t}", data={"project_id": "__new__", "new_project": "Phantom"})
+    assert [p["title"] for p in db.projects(conn)] == []
+
+
+def test_calendar_survives_the_ends_of_time(client):
+    for q in ("w=9999-12-31", "m=9999-12", "m=0001-01", "w=0001-01-01", "w=0001-01-08", "w=3001-01-01&n=2"):
+        r = client.get(f"/calendar?{q}")
+        assert r.status_code == 200, q
+        assert "October 2026" in r.get_data(as_text=True) or "Oct 2026" in r.get_data(as_text=True), q  # today's
+
+
+def test_non_ascii_digits_are_refused(client, conn):
+    t = db.add_task(conn, "t")
+    assert client.post(f"/tasks/{t}", data={"project_id": "²"}).status_code == 400
+    assert client.post("/tasks/order", data={"ids": f"{t},²"}, headers=FETCH).status_code == 400
+    ids = seed(conn)
+    serve = lambda **f: client.post("/horizons/serve", data=f, headers=FETCH)
+    assert serve(kind="project", id="²", horizon=ids["area"]).status_code == 400
+    assert client.post(f"/horizons/{ids['area']}/link", data={"kind": "project", "add": "²"}).status_code == 400
+    assert client.post(f"/horizons/{ids['area']}/balance", data={"balance": "-²"}).status_code == 400
+
+
+def test_the_summary_is_written_through_a_temp_file_of_its_own(client, conn, fake_ai, tmp_path):
+    (tmp_path / "review-summary.json.tmp").mkdir()  # another writer's fixed temp name in the way
+    fake_ai.answer = {"moved": "A week.", "slipping": "", "ahead": "", "decisions": []}
+    assert client.post("/review/summary").status_code == 200
+    assert json.loads((tmp_path / "review-summary.json").read_text())["parts"]
+    assert sorted(p.name for p in tmp_path.iterdir() if "summary" in p.name) == ["review-summary.json", "review-summary.json.tmp"]
+
+
+def test_the_reminder_thread_uses_the_apps_db_and_skips_the_reloaders_parent(client, monkeypatch):
+    opened = []
+
+    class Stop(BaseException):
+        pass
+
+    def connect(path=None):
+        opened.append(path)
+        raise Stop
+    monkeypatch.setattr(db, "connect", connect)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    with pytest.raises(Stop):
+        app_module.reminder_loop()
+    assert opened == [app.config["DB_PATH"]]
+    started = []
+    monkeypatch.setattr(threading, "Thread", lambda **k: type("T", (), {"start": lambda self: started.append(k["name"])})())
+    monkeypatch.setattr(app_module, "NTFY_URL", "http://ntfy/gtd")
+    monkeypatch.setenv("GTD_DEBUG", "1")
+    monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
+    app_module.start_reminders()  # the debug reloader's watcher: its child serves, and sends
+    assert started == []
+    monkeypatch.setenv("WERKZEUG_RUN_MAIN", "true")
+    app_module.start_reminders()
+    monkeypatch.delenv("GTD_DEBUG")
+    monkeypatch.delenv("WERKZEUG_RUN_MAIN")
+    app_module.start_reminders()  # gunicorn
+    assert started == ["reminders", "reminders"]
+    monkeypatch.setattr(app_module, "NTFY_URL", None)
+    app_module.start_reminders()
+    assert len(started) == 2

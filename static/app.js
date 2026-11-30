@@ -29,7 +29,7 @@ let fileMenuHtml = null;  // the File to menu's HTML, fetched once (below); refr
 async function refreshProjects() {
   fileMenuHtml = null;
   try {
-    const fresh = new DOMParser().parseFromString(await (await fetch(location.href)).text(), 'text/html');
+    const fresh = new DOMParser().parseFromString(await (await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}})).text(), 'text/html');
     const kinds = {};  // kind → its fresh lists, in page order, matched to the page's in that order
     fresh.querySelectorAll('[data-projects]').forEach(el => (kinds[el.dataset.projects] ??= []).push(el));
     for (const el of document.querySelectorAll('[data-projects]')) {
@@ -364,7 +364,7 @@ async function readTask(id) {
   let shown = rows().length > 0;
   if (read?.changed && (shown || grid)) {
     try {
-      const fresh = new DOMParser().parseFromString(await (await fetch(location.href)).text(), 'text/html');
+      const fresh = new DOMParser().parseFromString(await (await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}})).text(), 'text/html');
       if (grid) {
         const days = fresh.querySelector('table.cal > tbody[data-filtered]');
         if (days) grid.innerHTML = days.innerHTML;
@@ -611,7 +611,7 @@ document.addEventListener('change', e => {
     if (!document.querySelector('[data-filtered]')) return;
     const mine = ++redraws;
     try {
-      const r = await fetch(location.href);
+      const r = await fetch(location.href, {headers: {'X-Requested-With': 'fetch'}});
       if (!r.ok) throw r.status;
       const fresh = new DOMParser().parseFromString(await r.text(), 'text/html').querySelectorAll('[data-filtered]');
       if (mine !== redraws) return;
