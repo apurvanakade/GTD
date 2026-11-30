@@ -350,7 +350,9 @@ def landing(t):
 @app.post("/capture")
 def capture():
     """Every task add form (the task lists' line, the capture dialog and popup, a project page's, the calendar's line
-    and its day dialog): the task goes where its File to and Step put it, the inbox when File to is blank."""
+    and its day dialog), and Journal's plain POST: the task goes where its File to and Step put it, the inbox when File
+    to is blank. A title smart add reads (readable()) is read by the page's JS (task_read()), or for a client that
+    isn't a browser, with no JS, on a thread of its own (read_later())."""
     c = conn()
     if not (form_value("title") or form_value("link")):  # before reading the form, which may make a "＋ New…" project
         return {"flashes": [], "warned": False} if fetched() else back()
@@ -377,8 +379,11 @@ def capture():
                 parts.append(f"reminder {local_minute(fields['remind_at'], WHEN)}")
             parts += [f"@{name}" for name in (t["contexts"] or "").split()]
             flash(" · ".join(parts))
-        if ai.enabled() and typed and len(typed) <= 500 and not TITLE_MARK.search(typed):  # marked by hand: read by its marks
+        if readable(typed):
             read = id
+    if read and not fetched() and "Sec-Fetch-Site" not in request.headers:  # not a browser (Journal): no JS will ask
+        read_later(read)
+        read = None
     if fetched():  # the capture dialog, in the background: whatever is open under it stays
         return {"flashes": get_flashed_messages(), "warned": g.get("warned", False), "read": read}
     if read:  # the page the form goes back to asks (base.html's data-read)
@@ -444,15 +449,15 @@ the line calls it a someday or maybe idea, "next" only when the line itself call
 "next"."""
 
 
-def understand(line, category=None):
+def understand(line, c, category=None):
     """What a line typed as a new task's title says in plain words ("pay rent on the 1st every month"), as the values
     an add form's boxes would take: {title, due_date, recur, remind_at, project_id, step, contexts, category}, only
     those it says, plus a category or contexts the task clearly belongs to though the line doesn't name them (labels:
     they move nothing). {} when nothing is read (no field, even if Claude reworded the title), no answer
     (ai.ask_json()), or an answer with anything in it the app can't set (an unreadable date, an unknown project): its
     words would be gone from the title, so the line stays as typed. Sent: the line, the time, the task's `category`
-    when it has one (so another isn't guessed), and the names of the open projects, contexts and categories."""
-    c = conn()
+    when it has one (so another isn't guessed), and the names of the open projects, contexts and categories. `c` is a
+    connection of the caller's (apply_reading() may run outside a request)."""
     projects = {p["title"].lower(): p["id"] for p in reversed(db.open_projects(c))}  # of two alike, the upper one
     contexts = {x["name"].lower(): x["name"] for x in db.contexts(c)}
     categories = {name.lower(): name for name in db.categories(c)}
@@ -501,34 +506,33 @@ def understand(line, category=None):
     return read
 
 
-@app.post("/tasks/<int:id>/read")
-def task_read(id):
-    """Smart add (static/app.js, with an API key only): a task is added at once, as typed, and this then reads its
-    title in plain words (understand()) and sets what it says on the task: its due date, repeat, reminder, category
-    and contexts, the title losing those words. Where it says the task goes (a project, Next, Waiting, Someday) is
-    never acted on: it is answered as a `suggestion` {to, place} (`to` a target of task_move()) for the row to offer.
-    Answers {changed, suggestion, said, flashes}: `said` is what it did, as parts {text, href?} (read_said()), toasted
-    whenever the task changed, on any page (the calendar's grid too), and for a suggestion alone where no row shows it.
-    Nothing typed is lost: all it read is set or none of it is. A due date, repeat or reminder read replaces the
-    task's own, as a title mark wins over its box; a category the task has otherwise, a repeat on a waiting or someday
-    task, or a title edited since leaves the task as it is. The title keeps the words naming a place (UNDERSTAND), and
-    with only a place read it stays as typed, since the suggestion may be turned down."""
-    c = conn()
+def readable(line):
+    """A new task's title smart add reads: with an API key, at most 500 characters and no title marks (TITLE_MARK:
+    marked by hand, it is read by its marks)."""
+    return bool(ai.enabled() and line and len(line) <= 500 and not TITLE_MARK.search(line))
+
+
+def apply_reading(c, id):
+    """Read open task `id`'s title in plain words (understand()) and set what it says on the task: its due date, repeat,
+    reminder, category and contexts, the title losing those words. Where it says the task goes (a project, Next,
+    Waiting, Someday) is never acted on: it is returned as a `suggestion` {to, place} (`to` a target of task_move()).
+    Nothing typed is lost: all it read is set or none of it is. A due date, repeat or reminder read replaces the task's
+    own, as a title mark wins over its box; a category the task has otherwise, a repeat on a waiting or someday task,
+    or a title edited since leaves the task as it is. The title keeps the words naming a place (UNDERSTAND), and with
+    only a place read it stays as typed, since the suggestion may be turned down. Needs no request (read_later()).
+    Returns None when nothing was read or set, else {before, after, changed, suggestion}."""
     t = db.get_task(c, id)
-    if not t or t["state"] != "open":
-        abort(404)
+    if not t or t["state"] != "open" or not readable(t["title"]):
+        return None
     line = t["title"]
-    nothing = {"changed": False, "suggestion": None, "said": [], "flashes": []}
-    if len(line) > 500 or TITLE_MARK.search(line):
-        return nothing
-    read = understand(line, t["category"])  # asked outside any transaction: it can take seconds
+    read = understand(line, c, t["category"])  # asked outside any transaction: it can take seconds
     if not read:
-        return nothing
+        return None
     fields, suggestion = {}, None
     with db.transaction(c):
-        t = db.get_task(c, id)
+        before = t = db.get_task(c, id)
         if not t or t["state"] != "open" or t["title"] != line:  # closed or retitled meanwhile
-            return nothing
+            return None
         if "due_date" in read:
             fields["due_date"] = read["due_date"]
         if "recur" in read:
@@ -543,16 +547,14 @@ def task_read(id):
         # reminder read replaces the task's. A category is one box, not a reading: another one there keeps it as typed.
         if t["category"] and "category" in fields and t["category"].lower() != fields["category"].lower() \
                 or "recur" in fields and t["step"] in ("waiting", "someday"):
-            return nothing
+            return None
         mine = (t["contexts"] or "").split()
         more = [n for n in read.get("contexts", ()) if n not in mine]
         if fields or more:
             db.update_task(c, id, today=today(), title=read["title"], **fields)
             if more:
                 db.set_task_contexts(c, id, [*mine, *more])
-            after = db.get_task(c, id)
-            on_calendar(t, after)
-            t = after
+            t = db.get_task(c, id)
         if "project_id" in read:
             if read["project_id"] == "h0":
                 to, place = {"next": ("h0", "Next"), "waiting": ("waiting", "Waiting"), "someday": ("someday", "Someday")}[read["step"]]
@@ -562,9 +564,49 @@ def task_read(id):
                 there = t["project_id"] == int(to)
             if not there:
                 suggestion = {"to": to, "place": place}
-    return {"changed": bool(fields or more), "suggestion": suggestion,
-            "said": read_said(t, suggestion) if fields or more or suggestion else [],
+    if not (fields or more or suggestion):
+        return None
+    return {"before": before, "after": t, "changed": bool(fields or more), "suggestion": suggestion}
+
+
+@app.post("/tasks/<int:id>/read")
+def task_read(id):
+    """Smart add (static/app.js, with an API key only): a task is added at once, as typed, and this then reads its
+    title and sets what it says (apply_reading()). Answers {changed, suggestion, said, flashes}: `said` is what it did,
+    as parts {text, href?} (read_said()), toasted whenever the task changed, on any page (the calendar's grid too), and
+    for a suggestion alone where no row shows it; `suggestion` is for the row to offer."""
+    c = conn()
+    t = db.get_task(c, id)
+    if not t or t["state"] != "open":
+        abort(404)
+    r = apply_reading(c, id)
+    if not r:
+        return {"changed": False, "suggestion": None, "said": [], "flashes": []}
+    if r["changed"]:
+        on_calendar(r["before"], r["after"])
+    return {"changed": r["changed"], "suggestion": r["suggestion"], "said": read_said(r["after"], r["suggestion"]),
             "flashes": get_flashed_messages()}
+
+
+def in_background(work):
+    """Run `work` on a thread of its own, so the request doesn't wait on it (the tests run it at once)."""
+    threading.Thread(target=work, daemon=True, name="read").start()
+
+
+def read_later(id):
+    """Smart add for a client that isn't the page's JS (Journal's plain POST /capture): read task `id` on a thread of
+    its own (apply_reading()), with its own connection, as the reminder thread has, so the client never waits on
+    Claude. Nobody is on a page to take a suggestion, so where it says the task goes is dropped."""
+    def work():
+        try:
+            c = db.connect(app.config.get("DB_PATH"))
+            try:
+                apply_reading(c, id)
+            finally:
+                c.close()
+        except Exception:
+            app.logger.exception("reading task %s", id)
+    in_background(work)
 
 
 def read_said(t, suggestion):
