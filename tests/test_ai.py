@@ -35,11 +35,15 @@ def read(client, id):
 
 
 def test_without_a_key_nothing_is_read_and_nothing_asks(client, conn):
+    """Smart add and the review summary are both off: the app works as without them."""
+    seed(conn)
     id, asked = added(client, conn, "pay rent on the first of every month")
     assert asked is None and read(client, id) == NOTHING
     client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
     html = client.get("/inbox").get_data(as_text=True)
     assert "data-read" not in html
+    assert "review-summary" not in client.get("/review").get_data(as_text=True)
+    assert client.post("/review/summary").status_code == 204
 
 
 def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
@@ -313,12 +317,6 @@ def test_review_summary(client, conn, fake_ai, tmp_path):
     (tmp_path / "review-summary.json").write_text(json.dumps({"week": "2026-W44", "made": "2026-10-26", "summary": "Old shape.", "decisions": []}))
     page = client.get("/review").get_data(as_text=True)
     assert "Old shape." not in page and 'class="review-summary" data-load hidden' in page
-
-
-def test_review_is_unchanged_without_a_key(client, conn):
-    seed(conn)
-    assert "review-summary" not in client.get("/review").get_data(as_text=True)
-    assert client.post("/review/summary").status_code == 204
 
 
 def test_the_summary_is_written_through_a_temp_file_of_its_own(client, conn, fake_ai, tmp_path):

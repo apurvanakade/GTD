@@ -30,7 +30,7 @@ def test_recurring_next_step_comes_back_as_later(client, conn):
     assert db.next_list(conn) == []
     (new,) = db.project_tasks(conn, pid)
     assert (new["step"], new["due_date"]) == ("later", "2026-10-29")
-    assert not db.has_next(conn, pid)  # stalled until you pick one
+    assert db.get_project(conn, pid)["stalled"]  # until you pick one
 
 
 def test_recurring_waiting_step_and_h0_task_keep_their_place(db_conn):
@@ -139,6 +139,11 @@ def test_h0_task_moving_into_a_project(client, conn):
     assert [(db.get_task(conn, i)["ground"], db.get_task(conn, i)["step"]) for i in (back, first)] == [(1, "waiting")] * 2
     client.post("/tasks/move", data={"id": wait, "project_id": "h0"}, headers=FETCH)
     assert (db.get_task(conn, wait)["ground"], db.get_task(conn, wait)["step"]) == (1, "next")
+    # Straight through db.update_task too: it leaves H0 as a later step.
+    g = db.add_task(conn, "h", ground=1)
+    db.update_task(conn, g, project_id=pid)
+    t = db.get_task(conn, g)
+    assert (t["ground"], t["step"], t["project_id"]) == (0, "later", pid)
 
 
 def test_every_tab_lists_one_kind(client, conn):
@@ -185,6 +190,57 @@ def test_steps_only_exist_in_projects_and_h0(conn):
             conn.execute(sql, (h0,))
 
 
+def _row(project_id=None, ground=0, step=None, due_date=None):
+    """A current task as _fit_step() reads it."""
+    return {"project_id": project_id, "ground": ground, "step": step, "due_date": due_date}
+
+
+@pytest.mark.parametrize("fields, current, want", [
+    # The inbox: no step, whatever is given.
+    pytest.param({"step": "next"}, None, {"step": None}, id="new inbox item drops a step"),
+    pytest.param({"title": "y"}, _row(), {"title": "y", "step": None}, id="inbox item stays stepless"),
+    pytest.param({"project_id": None, "ground": 0}, _row(5, 0, "next"), {"project_id": None, "ground": 0, "step": None},
+                 id="leaving a project for the inbox"),
+    # H0: next unless told, or already, waiting or someday.
+    pytest.param({"ground": 1}, None, {"ground": 1, "step": "next"}, id="new H0 task is next"),
+    pytest.param({"ground": 1, "step": "waiting"}, None, {"ground": 1, "step": "waiting"}, id="new H0 waiting"),
+    pytest.param({"ground": 1, "step": "later"}, None, {"ground": 1, "step": "next"}, id="H0 has no later"),
+    pytest.param({"project_id": None, "ground": 1}, _row(5, 0, "later"), {"project_id": None, "ground": 1, "step": "next"},
+                 id="later step into H0 is next"),
+    pytest.param({"project_id": None, "ground": 1}, _row(5, 0, "waiting"),
+                 {"project_id": None, "ground": 1, "step": "waiting"}, id="waiting step into H0 stays waiting"),
+    pytest.param({"title": "y"}, _row(None, 1, "someday"), {"title": "y", "step": "someday"}, id="H0 someday stays"),
+    # Someday's date is its tickler: one made or becoming someday drops a date already come.
+    pytest.param({"ground": 1, "step": "someday", "due_date": "2026-10-22"}, None,
+                 {"ground": 1, "step": "someday", "due_date": None}, id="new someday drops today"),
+    pytest.param({"ground": 1, "step": "someday", "due_date": "2026-10-23"}, None,
+                 {"ground": 1, "step": "someday", "due_date": "2026-10-23"}, id="new someday keeps tomorrow"),
+    pytest.param({"step": "someday"}, _row(None, 1, "next", "2026-10-01"), {"step": "someday", "due_date": None},
+                 id="becoming someday drops a past date"),
+    pytest.param({"due_date": "2026-10-01"}, _row(None, 1, "someday", "2026-11-01"),
+                 {"due_date": "2026-10-01", "step": "someday"}, id="already someday keeps a past date"),
+    # A project: a later step unless told, or already waiting; never someday; leaves H0.
+    pytest.param({"project_id": 5}, None, {"project_id": 5, "ground": 0, "step": "later"}, id="new step is later"),
+    pytest.param({"project_id": 5, "step": "next"}, None, {"project_id": 5, "ground": 0, "step": "next"}, id="new step told next"),
+    pytest.param({"project_id": 5, "step": "someday"}, None, {"project_id": 5, "ground": 0, "step": "later"}, id="project has no someday"),
+    pytest.param({"project_id": 5}, _row(None, 1, "next"), {"project_id": 5, "ground": 0, "step": "later"},
+                 id="H0 next into a project is later"),
+    pytest.param({"project_id": 5}, _row(None, 1, "waiting"), {"project_id": 5, "ground": 0, "step": "waiting"},
+                 id="H0 waiting into a project stays waiting"),
+    pytest.param({"project_id": 5, "step": "someday"}, _row(None, 1, "someday"), {"project_id": 5, "ground": 0, "step": "later"},
+                 id="H0 someday into a project is later"),
+    pytest.param({"project_id": 6}, _row(5, 0, "next"), {"project_id": 6, "ground": 0, "step": "later"},
+                 id="next step to another project is later"),
+    pytest.param({"project_id": 6, "step": "next"}, _row(5, 0, "later"), {"project_id": 6, "ground": 0, "step": "next"},
+                 id="moved and told next"),
+    pytest.param({"project_id": 5}, _row(5, 0, "next"), {"project_id": 5, "ground": 0}, id="same project keeps its step"),
+    pytest.param({"step": ""}, _row(5, 0, "waiting"), {}, id="blank step keeps the current one"),
+    pytest.param({"title": "y"}, _row(5, 0, "next"), {"title": "y"}, id="other fields leave the step alone"),
+])
+def test_fit_step(fields, current, want):
+    assert db._fit_step(dict(fields), current, TODAY) == want
+
+
 def test_task_lists_keep_a_dragged_order(client, conn):
     """Inbox, Next, Waiting and Someday: new arrivals on top, then as dragged; a waiting step's place on Waiting is
     its own, apart from its place in its project."""
@@ -223,20 +279,30 @@ def test_task_lists_keep_a_dragged_order(client, conn):
 def test_next_lists_only_what_can_be_done_now(client, conn):
     """Next is the undated next actions, one dragged list; a dated one (any date, a repeat, a project's) is the
     calendar's: on its day, then in the Agenda while overdue (Allen's hard landscape)."""
-    pid = db.add_project(conn, "P")
+    pid, sid = db.add_project(conn, "P"), db.add_project(conn, "S")
     for title, due in [("od", "2026-10-20"), ("td", "2026-10-22"), ("wk", "2026-10-25")]:
         db.add_task(conn, title, step="next", ground=1, due_date=due)
     db.add_task(conn, "weekly", step="next", ground=1, recur="weekly", due_date="2026-10-29")
-    db.add_task(conn, "free", step="next", ground=1)
+    db.add_task(conn, "free", step="next", ground=1)  # H0: a next action with no project
+    db.add_task(conn, "waiting step", step="waiting", project_id=sid)  # Waiting's
+    db.add_task(conn, "another project's", step="next", project_id=sid)  # every open project's next actions
     db.add_task(conn, "step", step="next", project_id=pid)
     db.add_task(conn, "dated step", step="next", project_id=db.add_project(conn, "Q"), due_date="2026-11-02")
+    db.add_task(conn, "overdue step", step="next", project_id=db.add_project(conn, "R"), due_date="2026-10-20")
+    db.add_task(conn, "weekly far", step="next", recur="weekly", due_date="2026-11-30", project_id=db.add_project(conn, "W"))
     html = client.get("/next").get_data(as_text=True)
-    assert re.findall(r'class="title"[^>]*>([^<]*)<', html) == ["step", "free"]  # newest first until dragged
+    listed = ["step", "another project&#39;s", "free"]
+    assert re.findall(r'class="title"[^>]*>([^<]*)<', html) == listed  # newest first until dragged
+    assert "waiting step" not in html
+    assert not any(t in html for t in ("dated step", "overdue step", "weekly far"))  # dated: the calendar's
     assert '<details class="band"' not in html and html.count('data-reorder="/tasks/order"') == 1
-    assert [t["title"] for t in db.next_list(conn)] == ["step", "free"]
-    assert db.stalled_projects(conn) == []  # a dated next action is still its project's next
+    assert 'title="Ground level' in html  # H0's tag where a project's would be
+    assert [t["title"] for t in db.next_list(conn)] == ["step", "another project's", "free"]
+    assert not any(p["stalled"] for p in db.projects(conn))  # a dated next action is still its project's next
+    counts = db.counts(conn, TODAY)
+    assert (counts["agenda"], counts["overdue"]) == (3, 2)  # due today or overdue: not undated, not a far repeat
     month = client.get("/calendar?m=2026-10").get_data(as_text=True)
-    assert all(t in month for t in ("od", "td", "wk", "weekly"))
+    assert all(t in month for t in ("od", "td", "wk", "weekly", "overdue step"))
     assert "dated step" in client.get("/calendar?m=2026-11").get_data(as_text=True)
 
 
@@ -248,14 +314,6 @@ def test_saving_a_task_stays_on_its_page(client, conn):
     assert r.headers["Location"] == f"/tasks/{tid}?embed=overlay" and db.get_task(conn, tid)["step"] == "waiting"
     page = client.get(r.headers["Location"]).get_data(as_text=True)
     assert "Saved." not in page and "Save &amp; exit" not in page and "data-save-on-change" in page
-
-
-def test_deleting_an_abandoned_task_goes_to_done(client, conn):
-    tid = db.add_task(conn, "x", step="next", ground=1)
-    r = client.post(f"/tasks/{tid}/delete", headers={"Referer": f"http://localhost/tasks/{tid}"})
-    assert db.get_task(conn, tid)["state"] == "abandoned" and r.headers["Location"] == f"http://localhost/tasks/{tid}"
-    r = client.post(f"/tasks/{tid}/delete")
-    assert db.get_task(conn, tid) is None and r.headers["Location"] == "/done"
 
 
 def test_task_form_edges(client, conn):
@@ -348,11 +406,13 @@ def test_repeat_page_lists_its_past_completions(client, conn):
 def test_deleting_a_task_abandons_it_then_deletes_it_for_good(client, conn):
     t = db.add_task(conn, "x", step="next", ground=1)
     client.post(f"/tasks/{t}/start")
-    client.post(f"/tasks/{t}/delete")
+    r = client.post(f"/tasks/{t}/delete", headers={"Referer": f"http://localhost/tasks/{t}"})
     assert db.get_task(conn, t)["state"] == "abandoned" and db.get_task(conn, t)["completed_at"]
+    assert r.headers["Location"] == f"http://localhost/tasks/{t}"  # abandoned: stays on the page
     assert db.timer_running(conn) is None and len(db.time_entries(conn)) == 1  # stopped, time kept
-    client.post(f"/tasks/{t}/delete")  # deleting an abandoned task is a hard delete
+    r = client.post(f"/tasks/{t}/delete")  # deleting an abandoned task is a hard delete
     assert db.get_task(conn, t) is None and db.time_entries(conn) == []
+    assert r.headers["Location"] == "/done"  # its page is gone: to Done
     d = db.add_task(conn, "y", step="next", ground=1)
     client.post(f"/tasks/{d}/complete")
     page = client.get(f"/tasks/{d}?embed=overlay").get_data(as_text=True)
@@ -524,23 +584,6 @@ def test_due_date_box_has_a_calendar_picker(client, conn):
     assert 'name="due_date"' in html and 'class="pick"' in html and 'type="date" class="picker"' in html
 
 
-def test_next_tab_lists_the_undated_next_actions(client, conn):
-    pid, sid = db.add_project(conn, "P"), db.add_project(conn, "S")
-    db.add_task(conn, "undated", step="next", project_id=pid)
-    db.add_task(conn, "weekly far", step="next", recur="weekly", due_date="2026-11-30", project_id=db.add_project(conn, "Q"))
-    db.add_task(conn, "overdue one", step="next", due_date="2026-10-20", project_id=db.add_project(conn, "R"))
-    db.add_task(conn, "waiting step", step="waiting", project_id=sid)  # Waiting's
-    db.add_task(conn, "another project's", step="next", project_id=sid)  # every open project's next actions
-    db.add_task(conn, "ground", step="next", ground=1)  # H0: a next action with no project
-    db.add_task(conn, "ground soon", step="next", ground=1, due_date="2026-10-22")
-    html = client.get("/next").get_data(as_text=True)
-    assert "waiting step" not in html and ">undated<" in html and ">another project&#39;s<" in html
-    assert not any(t in html for t in ("ground soon", "overdue one", "weekly far"))  # dated: the calendar's
-    assert ">ground<" in html and 'title="Ground level' in html  # H0's tag where a project's would be
-    counts = db.counts(conn, TODAY)
-    assert (counts["agenda"], counts["overdue"]) == (2, 1)  # due today or overdue: not undated, not a far repeat
-
-
 @pytest.mark.parametrize("page, file_to, step", [("/inbox", "", None), ("/next", "h0", "next"),
                                                  ("/waiting", "h0", "waiting"), ("/someday", "h0", "someday")])
 def test_every_task_lists_add_line_files_to_its_own_list(client, conn, page, file_to, step):
@@ -570,6 +613,7 @@ def test_done_page_lists_finished_tasks_and_projects(client, conn):
     finished = page.split("<h2>Abandoned")[0]
     assert "buy tiles" not in page and "Kitchen" not in finished.split("Projects")[-1]
     assert "dropped idea" in page.split("<h2>Abandoned")[1]
+    assert re.search(r'class="row-btn"><button[^>]*>Revive', finished)  # done rows revive too, not Make next
     assert 'href="/done"' in client.get("/next").get_data(as_text=True)
     # Only the last 7 days (local), done ones in Today and Past week; a repeat's done instances once, the latest.
     stamp = lambda id, at, table="tasks": conn.execute(f"UPDATE {table} SET completed_at = ? WHERE id = ?", (at, id))
@@ -630,14 +674,6 @@ def test_done_toggle_on_lists(client, conn):
     assert 'class="done"' not in page("/next?done=1").split("Completed")[-1]
 
 
-def test_h0_task_can_join_a_project_directly(db_conn):
-    pid = db.add_project(db_conn, "P")
-    g = db.add_task(db_conn, "h", ground=1)
-    db.update_task(db_conn, g, project_id=pid)
-    t = db.get_task(db_conn, g)
-    assert (t["ground"], t["step"], t["project_id"]) == (0, "later", pid)
-
-
 def test_inbox_drag_moves_an_item_into_a_project(client, conn):
     a, b = db.add_task(conn, "a"), db.add_task(conn, "b")
     pid = db.add_project(conn, "P")
@@ -683,7 +719,7 @@ def test_dragging_moves_any_open_task_between_projects(client, conn):
     # A next action lands as a later step: B keeps its own next, A stalls until you pick one.
     assert move(nxt, str(b)) == 204
     assert (db.get_task(conn, nxt)["project_id"], db.get_task(conn, nxt)["step"]) == (b, "later")
-    assert db.get_task(conn, b_next)["step"] == "next" and not db.has_next(conn, a)
+    assert db.get_task(conn, b_next)["step"] == "next" and "next" not in [s["step"] for s in db.project_tasks(conn, a)]
     # A waiting step stays waiting, so it stays on the Waiting list.
     assert move(wait, str(b)) == 204
     assert (db.get_task(conn, wait)["project_id"], db.get_task(conn, wait)["step"]) == (b, "waiting")
@@ -717,10 +753,6 @@ def test_a_task_dropped_on_a_nav_tab_goes_where_it_means(client, conn):
     assert to("next", dream, reload="1").status_code == 204  # already next: nothing, and a redraw waits for flashes
     assert to("waiting", item).status_code == 204 and where(item) == (None, 1, "waiting")  # no project: H0
     assert to("someday", later).status_code == 204 and where(later) == (None, 1, "someday")  # someday is H0's only
-    # A tickled someday task (back in the Inbox) dropped on Someday goes back to sleep, undated.
-    db.update_task(conn, later, due_date="2026-10-20")
-    assert to("someday", later).status_code == 204
-    assert where(later) == (None, 1, "someday") and db.get_task(conn, later)["due_date"] is None
     db.update_task(conn, item, due_date="2026-10-25", recur="weekly")
     assert to("inbox", item).get_json()["flashes"] == ["Back in the inbox, cleared to its title and notes."]
     t = db.get_task(conn, item)
@@ -752,21 +784,6 @@ def test_every_task_list_has_the_drop_panel(client, conn):
         if url.startswith("/projects"):
             steps = sorted(str(t["id"]) for ts in db.open_steps(conn).values() for t in ts)
             assert steps and sorted(re.findall(r'<li[^>]* data-id="(\d+)"><span class="grip"', html)) == steps, url
-
-
-def test_inbox_lists_projects_as_drop_targets_and_has_no_tick_boxes(client, conn):
-    db.add_task(conn, "a")
-    pid = db.add_project(conn, "P")
-    html = client.get("/inbox").data.decode()
-    for target in (str(pid), "h0", "__new__"):
-        assert f'data-project="{target}"' in html
-    assert 'type="checkbox"' not in html
-
-
-def test_revive_buttons_are_not_make_next(client, conn):
-    seed(conn)
-    done = client.get("/done").get_data(as_text=True)
-    assert re.search(r'class="row-btn"><button[^>]*>Revive', done.split("<h2>Abandoned")[0])  # done rows too
 
 
 def test_date_previews_read_the_text_back(client):  # today is Thu Oct 22
@@ -974,7 +991,7 @@ def test_completing_a_repeat_twice_at_once_spawns_one_instance(db_conn, monkeypa
     tid = db.add_task(db_conn, "water", ground=1, recur="weekly", due_date="2026-10-01")
     stale = db.get_task(db_conn, tid)  # what a second, concurrent request read before the first wrote
     db.complete_task(db_conn, tid, TODAY)
-    monkeypatch.setattr(db, "get_task", lambda c, id: stale)
+    monkeypatch.setattr(db.tasks, "get_task", lambda c, id: stale)
     assert db.complete_task(db_conn, tid, TODAY) is None
     monkeypatch.undo()
     assert db_conn.execute("SELECT count(*) FROM tasks WHERE title = 'water'").fetchone()[0] == 2
@@ -1129,6 +1146,7 @@ def test_tickled_tasks_come_back_to_the_inbox(client, conn):
     assert len(re.findall(r'<ul class="tasks', html.split("<main")[1].split('class="drop-panel')[0])) == 1
     row = re.search(rf'<li class="task[^"]*" data-id="{due}".*?</li>', html, re.S).group(0)
     assert 'class="grip"' in row and 'class="done"' in row and 'class="start"' in row  # ticks, drags, times
+    assert 'type="checkbox"' not in html  # ticked by its ✓, no tick boxes
     assert f'action="/tasks/{due}/to-inbox"' in row and "H0 · someday" not in html  # ↩ clears it into a plain item
     assert f'href="/tasks/{later}"' not in html and f'href="/tasks/{plain}"' not in html
     # A mixed drag saves each list's own order: the inbox items' and the someday tasks'.

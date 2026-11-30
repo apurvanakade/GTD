@@ -185,29 +185,21 @@ def test_task_page_timer_sits_on_the_title_line(client, conn):
     assert "1h 00m" in line(t) and "Start the timer" not in line(t)  # done: time shown, no ▶
 
 
-def test_timer_week_totals_have_bars(client, conn):
-    for title, hours in (("dig", 2), ("rake", 1)):
-        db.timer_start(conn, db.add_task(conn, title, step="next", project_id=db.add_project(conn, title)),
-                       NOW - timedelta(hours=hours))
-        db.timer_stop(conn, NOW - timedelta(hours=hours) + timedelta(minutes=30 * hours))
-    conn.commit()
-    html = client.get("/timer").data.decode()
-    widths = [int(w) for w in re.findall(r'<span class="bar"><i style="width:\s*(\d+)%', html)]
-    assert widths and widths[0] == 100 and min(widths) < 100, widths
-
-
-def test_timer_today_tally_beside_week(client, conn):
-    """Today counts only entries started since local midnight; This week counts both."""
-    for title, start in (("dig", NOW - timedelta(hours=1)), ("rake", NOW - timedelta(days=1))):
+def test_timer_page_tallies_today_and_week_with_bars(client, conn):
+    """Today counts only entries started since local midnight; This week counts both. Each is bars, not a table,
+    the longest at full width."""
+    for title, start, mins in (("dig", NOW - timedelta(hours=1), 30), ("rake", NOW - timedelta(days=1), 60)):
         db.timer_start(conn, db.add_task(conn, title, step="next", project_id=db.add_project(conn, title)), start)
-        db.timer_stop(conn, start + timedelta(minutes=30))
+        db.timer_stop(conn, start + timedelta(minutes=mins))
     conn.commit()
     html = client.get("/timer").data.decode()
     today_col = re.search(r'<section class="tally">\s*<h2>Today\s*<b>0h 30m</b></h2>(.*?)</section>', html, re.S).group(1)
-    week_col = re.search(r'<section class="tally">\s*<h2>This week\s*<b>1h 00m</b></h2>(.*?)</section>', html, re.S).group(1)
+    week_col = re.search(r'<section class="tally">\s*<h2>This week\s*<b>1h 30m</b></h2>(.*?)</section>', html, re.S).group(1)
     assert "dig" in today_col and "rake" not in today_col
     assert "dig" in week_col and "rake" in week_col
-    assert "<table" not in today_col + week_col  # bars, not a table
+    assert "<table" not in today_col + week_col
+    widths = [int(w) for w in re.findall(r'<span class="bar"><i style="width:\s*(\d+)%', week_col)]
+    assert widths == [100, 50], widths  # rake's hour, then dig's half hour
 
 
 def test_project_page_times_each_step(client, conn):
@@ -235,21 +227,17 @@ def test_project_page_times_each_step(client, conn):
 
 
 def test_task_page_sets_a_reminder_in_words(client, conn):
+    """Words set it; gibberish is flashed and keeps the old one; blank clears it."""
     tid = db.add_task(conn, "call", ground=1)
     client.post(f"/tasks/{tid}", data={"title": "call", "remind_at": "tomorrow 9am"})
     assert local(db.get_task(conn, tid)["remind_at"]) == datetime(2026, 10, 23, 9, 0)
     html = client.get(f"/tasks/{tid}?embed=overlay").get_data(as_text=True)
     assert 'name="remind_at" value="2026-10-23 09:00"' in html
-    client.post(f"/tasks/{tid}", data={"title": "call", "remind_at": "gibberish"}, follow_redirects=True)
+    r = client.post(f"/tasks/{tid}", data={"title": "call", "remind_at": "gibberish"}, follow_redirects=True)
+    assert "Didn&#39;t understand reminder" in r.get_data(as_text=True)
     assert local(db.get_task(conn, tid)["remind_at"]) == datetime(2026, 10, 23, 9, 0)  # kept
     client.post(f"/tasks/{tid}", data={"title": "call", "remind_at": ""})
     assert db.get_task(conn, tid)["remind_at"] is None
-
-
-def test_an_unparseable_reminder_is_flashed(client, conn):
-    tid = db.add_task(conn, "call", ground=1)
-    r = client.post(f"/tasks/{tid}", data={"title": "call", "remind_at": "gibberish"}, follow_redirects=True)
-    assert "Didn&#39;t understand reminder" in r.get_data(as_text=True)
 
 
 def test_changing_a_reminder_rearms_it(conn):

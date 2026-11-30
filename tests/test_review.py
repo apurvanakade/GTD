@@ -178,31 +178,27 @@ def test_review_projects_step(client, conn):
     assert client.post("/projects/999/reviewed").status_code == 404
 
 
-def test_review_checklists_and_new_ideas(client, conn):
+def test_review_checklists_step(client, conn):
     pack = db.add_reference(conn, "Packing", notes="- [ ] passport\n- [x] charger")
     db.add_reference(conn, "Plumber", notes="call Sam - [ ] not a line")
-    assert [r["title"] for r in db.checklists(conn)] == ["Packing"]
+    db.add_reference(conn, "Bare", notes="- [ ]\n- [x]")  # a checklist line may end at its box
+    assert [r["title"] for r in db.checklists(conn)] == ["Bare", "Packing"]
     c = card(client.get("/review?step=checklists").get_data(as_text=True), "checklists")
     assert f'href="/reference/{pack}"' in c and "Plumber" not in c
-    html = client.get("/review?step=creative").get_data(as_text=True)  # the add line, above the deck
-    assert html.index('action="/someday/add"') < html.index('<ol class="deck') and 'name="kind"' not in html
-    assert 'action="/someday/add"' not in client.get("/review?step=someday").get_data(as_text=True)
-    r = client.post("/someday/add", data={"title": "learn Italian"}, headers={"Referer": "/review?step=creative"})
-    assert r.location.endswith("/review?step=creative") and db.someday_tasks(conn)[0]["title"] == "learn Italian"
-
-
-def test_a_checklist_line_may_end_at_its_box(conn):
-    db.add_reference(conn, "Bare", notes="- [ ]\n- [x]")
-    assert [r["title"] for r in db.checklists(conn)] == ["Bare"]
 
 
 def test_new_ideas_add_line_makes_a_someday_task(client, conn):
+    html = client.get("/review?step=creative").get_data(as_text=True)  # the add line, above the deck
+    assert html.index('action="/someday/add"') < html.index('<ol class="deck') and 'name="kind"' not in html
+    assert 'action="/someday/add"' not in client.get("/review?step=someday").get_data(as_text=True)
+    r = client.post("/someday/add", data={"title": "sail"}, headers={"Referer": "/review?step=creative"})
+    assert r.location.endswith("/review?step=creative") and db.someday_tasks(conn)[0]["title"] == "sail"
     r = client.post("/someday/add", data={"title": "learn Italian ^dec 1"})
     assert r.headers["Location"].endswith("/someday")
     t = db.someday_tasks(conn)[0]
     assert (t["title"], t["ground"], t["step"], t["tickle_on"]) == ("learn Italian", 1, "someday", "2026-12-01")
     client.post("/someday/add", data={"title": "  "})
-    assert len(db.someday_tasks(conn)) == 1
+    assert len(db.someday_tasks(conn)) == 2
     html = client.get("/someday?tickled=1").get_data(as_text=True)
     assert f'href="/tasks/{t["id"]}"' in html and 'class="drop-panel"' in html  # drag one to commit to it
 

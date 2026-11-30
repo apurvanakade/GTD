@@ -94,10 +94,9 @@ def test_context_filter_is_global_but_for_the_working_lists_only(client, conn):
     assert count(client.get("/next").get_data(as_text=True)) == "1"
     # An emptied list says so, rather than claiming it's clear.
     client.set_cookie("contexts", str(x["gone"]))
-    html = main("/next")
-    assert 'class="empty clear"' not in html and "Nothing in this context." in html
-    html = main("/waiting")
-    assert 'class="empty clear"' not in html and "Nothing in this context." in html
+    for page in ("/next", "/waiting"):
+        html = main(page)
+        assert 'class="empty clear"' not in html and "Nothing in this context." in html, page
     assert "Nothing in this context." not in main("/inbox")
     done = db.add_task(conn, "done morning", ground=1, step="next", contexts=["morning"])
     db.complete_task(conn, done, TODAY)

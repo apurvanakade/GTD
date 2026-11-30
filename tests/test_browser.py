@@ -88,13 +88,21 @@ def test_every_nav_page_loads_without_js_errors(page, live):
         assert page.goto(live + href).ok, href
 
 
-def test_tick_off_fades_the_row_in_place(page, live, conn):
+def test_tick_off_fades_the_row_in_place_where_it_opens_and_cant_be_ticked_again(page, live, conn):
     page.goto(live + "/calendar?view=agenda")  # vacuum is dated: the Agenda's, not Next's
     row(page, "vacuum").locator("form.done button").click()
     page.wait_for_selector("li.task.gone")
     assert page.url == live + "/calendar?view=agenda"
-    assert row(page, "vacuum").get_attribute("class").split().count("gone") == 1
+    gone = row(page, "vacuum")
+    assert gone.get_attribute("class").split().count("gone") == 1
     assert db.get_task(conn, 5)["state"] == "done"
+    assert gone.locator("form.done").count() == 0 and gone.locator(".check").inner_text() == "✓"
+    gone.locator(".meta").click()
+    assert task_overlay(page) == "vacuum"
+    page.keyboard.press("Escape")
+    gone.get_by_role("button", name="Revive").click()  # like any done row, it can be revived
+    page.wait_for_selector("li.task:has-text('vacuum') form.done")
+    assert page.url == live + "/calendar?view=agenda"
 
 
 def test_ticking_off_the_timed_task_drops_the_timer_pill(page, live, conn):
@@ -104,20 +112,6 @@ def test_ticking_off_the_timed_task_drops_the_timer_pill(page, live, conn):
     row(page, "call mum").locator("form.done button").click()
     page.wait_for_selector("li.task.gone")
     assert page.locator(".running-timer").count() == 0
-
-
-def test_a_ticked_row_opens_its_task_and_cant_be_ticked_again(page, live):
-    page.goto(live + "/calendar?view=agenda")
-    row(page, "vacuum").locator("form.done button").click()
-    page.wait_for_selector("li.task.gone")
-    gone = row(page, "vacuum")
-    assert gone.locator("form.done").count() == 0 and gone.locator(".check").inner_text() == "✓"
-    gone.locator(".meta").click()
-    assert task_overlay(page) == "vacuum"
-    page.keyboard.press("Escape")
-    gone.get_by_role("button", name="Revive").click()  # like any done row, it can be revived
-    page.wait_for_selector("li.task:has-text('vacuum') form.done")
-    assert page.url == live + "/calendar?view=agenda"
 
 
 def test_finishing_a_projects_next_action_stays_on_the_page(page, live, conn):
