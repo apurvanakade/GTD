@@ -1,7 +1,9 @@
 import json
+import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 from datetime import date, datetime, timedelta
 
@@ -9,6 +11,7 @@ import pytest
 
 import dates
 import db
+import app as app_module
 import extcal
 import recur
 from app import HORIZON_STEPS, REVIEW_PHASES, REVIEW_STEPS, SERIES_ENTRIES, app, local_input
@@ -3940,12 +3943,54 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
 
 
 def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn, fake_ai):
-    client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
-    client.post("/capture", data={"title": "pay rent ^nov 1"}, headers={"Referer": "/inbox"})  # marked by hand: read by its marks
+    page = {"Referer": "/inbox", "Sec-Fetch-Site": "same-origin"}  # a browser's form
+    client.post("/capture", data={"title": "call mum tomorrow"}, headers=page)
+    client.post("/capture", data={"title": "pay rent ^nov 1"}, headers=page)  # marked by hand: read by its marks
     ids = [t["id"] for t in db.inbox_tasks(conn)]
     html = client.get("/inbox").get_data(as_text=True)
     assert f'data-read="{min(ids)}"' in html
     assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # asked for once
+    assert not fake_ai.calls  # the page's JS asks, not the server
+
+
+def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch, caplog):
+    """Journal posts a plain form from its server: no Sec-Fetch-Site (every browser sends it), no X-Requested-With.
+    No JS will ask task_read(), so capture() reads it on a thread of its own, with its own connection."""
+    seed(conn)
+    threads = []
+
+    def run(work):  # a real thread, outside any request, joined so the test can look
+        threads.append(threading.Thread(target=work))
+        threads[-1].start()
+        threads[-1].join()
+    monkeypatch.setattr(app_module, "in_background", run)
+    fake_ai.answer = READ | {"title": "pay rent", "due": "2026-11-01", "project": "Kitchen"}
+    r = client.post("/capture", data={"title": "pay rent on the 1st for the kitchen"})
+    assert r.status_code == 302 and len(threads) == 1 and len(fake_ai.calls) == 1
+    t = db.get_task(conn, max(t["id"] for t in db.open_tasks(conn)))
+    # Read as an add form's would be; where it goes is only a suggestion, and nobody is there to take it: dropped.
+    assert (t["title"], t["due_date"], t["inbox"]) == ("pay rent", "2026-11-01", 1)
+    assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # no page asks again
+    # Only a title smart add reads (readable()): one marked by hand is read by its marks.
+    client.post("/capture", data={"title": "pay rent ^nov 1"})
+    client.post("/capture", data={"title": "x" * 501})
+    # GTD's own page reads by its JS, as before: a fetch, or a browser's reloading form.
+    client.post("/capture", data={"title": "call mum"}, headers={"X-Requested-With": "fetch"})
+    client.post("/capture", data={"title": "call mum"}, headers={"Sec-Fetch-Site": "same-origin", "Referer": "/inbox"})
+    assert len(threads) == 1 and len(fake_ai.calls) == 1
+    # No answer (ask_json() swallows the API's error) leaves the task as typed.
+    fake_ai.error = TimeoutError("slow")
+    client.post("/capture", data={"title": "ring the bank friday"})
+    assert len(threads) == 2
+    assert db.get_task(conn, max(t["id"] for t in db.open_tasks(conn)))["title"] == "ring the bank friday"
+
+    # Anything raised on the thread is logged, never raised.
+    def broken(c, id):
+        raise RuntimeError("broken")
+    monkeypatch.setattr(app_module, "apply_reading", broken)
+    with caplog.at_level(logging.ERROR):
+        assert client.post("/capture", data={"title": "ring the vet monday"}).status_code == 302
+    assert len(threads) == 3 and "reading task" in caplog.text and "broken" in caplog.text
 
 
 @pytest.mark.parametrize("answer", [
