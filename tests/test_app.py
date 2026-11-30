@@ -639,14 +639,19 @@ END:VCALENDAR
 
 
 def test_calendar_shows_external_events(client, conn, monkeypatch, new_york):
-    fetched = []
-    monkeypatch.setattr(extcal, "fetch", lambda url: fetched.append(url) or (ICS if "ok" in url else 1 / 0))
+    fetched, both = [], threading.Barrier(2, timeout=5)
+
+    def fetch(url):
+        fetched.append(url)
+        both.wait()  # the first fetches run side by side: one after the other, the first would time out here
+        return ICS if "ok" in url else 1 / 0
+    monkeypatch.setattr(extcal, "fetch", fetch)
     monkeypatch.setattr(extcal, "_feeds", {})
     monkeypatch.setitem(app.config, "CALENDARS", extcal.parse_config("My_Cal=webcal://ok.test/a.ics Work=https://bad.test"))
     db.add_task(conn, "dentist", step="next", ground=1, due_date="2026-10-22")
     html = client.get("/calendar?w=2026-10-22").data.decode()
     days = {d: cell for d, cell in re.findall(r'<td data-date="([\d-]+)"(.*?)</td>', html, re.S)}
-    assert fetched == ["https://ok.test/a.ics", "https://bad.test"]
+    assert sorted(fetched) == ["https://bad.test", "https://ok.test/a.ics"]
     assert days["2026-10-19"].count("> Standup<") == 1 and days["2026-10-21"].count("> Standup<") == 1  # the repeat
     assert "Standup" not in days["2026-10-20"]
     assert "<b>10:00</b> Standup" in days["2026-10-19"]  # in local time
@@ -4115,6 +4120,11 @@ def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn
     assert f'data-read="{min(ids)}"' in html
     assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # asked for once
     assert not fake_ai.calls  # the page's JS asks, not the server
+    # A flash left queued (a background save that flashed and answered 204) waits for the page too, not a refetch.
+    with client.session_transaction() as s:
+        s["_flashes"] = [("message", "Saved in the background.")]
+    assert "Saved in the background." not in client.get("/inbox", headers=FETCH).get_data(as_text=True)
+    assert "Saved in the background." in client.get("/inbox").get_data(as_text=True)
 
 
 def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch, caplog):

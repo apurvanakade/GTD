@@ -27,7 +27,7 @@ Then open <http://127.0.0.1:5005>.
 To run it on an always-on machine, use gunicorn with one worker (it keeps SQLite and the timer simple):
 
 ```bash
-GTD_DB=/path/to/gtd.db GTD_SECRET=<random string> uv run gunicorn -w 1 --threads 4 -b 127.0.0.1:5005 app:app
+GTD_DB=/path/to/gtd.db GTD_SECRET=<random string> uv run gunicorn -w 1 --threads 8 -b 127.0.0.1:5005 app:app
 ```
 
 The app has no login. Reach it only over a private network (Tailscale, a VPN, an SSH tunnel) or put an authenticating proxy in front of it.

@@ -50,6 +50,8 @@ CREATE INDEX IF NOT EXISTS tasks_state ON tasks(state);
 CREATE INDEX IF NOT EXISTS tasks_project ON tasks(project_id);
 CREATE INDEX IF NOT EXISTS tasks_open ON tasks(project_id) WHERE state = 'open';
 CREATE INDEX IF NOT EXISTS tasks_due ON tasks(due_date);
+CREATE INDEX IF NOT EXISTS tasks_open_due ON tasks(due_date) WHERE state = 'open';
+CREATE INDEX IF NOT EXISTS tasks_title ON tasks(title);
 CREATE TABLE IF NOT EXISTS horizons (
   id INTEGER PRIMARY KEY,
   level TEXT NOT NULL CHECK (level IN ('purpose', 'vision', 'goal', 'area')),
@@ -76,6 +78,8 @@ CREATE TABLE IF NOT EXISTS time_entries (
   end_time TEXT
 );
 CREATE INDEX IF NOT EXISTS time_entries_task ON time_entries(task_id);
+CREATE INDEX IF NOT EXISTS time_entries_end ON time_entries(end_time);
+CREATE INDEX IF NOT EXISTS time_entries_start ON time_entries(start_time);
 -- Weekly review: the steps ticked so far, and the date of each finished review.
 CREATE TABLE IF NOT EXISTS review_checks (step TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS reviews (id INTEGER PRIMARY KEY, completed_on TEXT NOT NULL);
@@ -239,6 +243,7 @@ def connect(path=None):
     if c.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
         _check_columns(c)
         c.executescript(SCHEMA)
+        c.execute("ANALYZE")  # without statistics SQLite picks tasks_state over the narrower indexes
         c.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     return c
 
@@ -603,10 +608,13 @@ def counts(c, today):
 
 # --- contexts --------------------------------------------------------------
 
+CONTEXT_SELECT = """SELECT x.*, (SELECT count(*) FROM task_contexts tc JOIN tasks t ON t.id = tc.task_id
+    WHERE tc.context_id = x.id AND t.state = 'open') AS open FROM contexts x"""
+
+
 def contexts(c):
     """Every context in its dragged order, new ones on top, with `open`, its open tasks."""
-    return c.execute("""SELECT x.*, (SELECT count(*) FROM task_contexts tc JOIN tasks t ON t.id = tc.task_id
-        WHERE tc.context_id = x.id AND t.state = 'open') AS open FROM contexts x ORDER BY x.position, x.id""").fetchall()
+    return c.execute(f"{CONTEXT_SELECT} ORDER BY x.position, x.id").fetchall()
 
 
 def _context_id(c, name):
@@ -642,7 +650,7 @@ def context_counts(c, task_ids):
 
 
 def get_context(c, id):
-    return next((x for x in contexts(c) if x["id"] == id), None)
+    return c.execute(f"{CONTEXT_SELECT} WHERE x.id = ?", (id,)).fetchone()
 
 
 @atomic
@@ -724,8 +732,8 @@ def search(c, q):
     tasks = c.execute(f"""{TASK_SELECT} WHERE t.state = 'open' AND {where} ORDER BY
         {INBOX} DESC, {STEP_ORDER},
         lower(label) LIMIT {SEARCH_LIMIT}""", args).fetchall()
-    done = _one_per_repeat(c.execute(f"""{TASK_SELECT} WHERE t.state != 'open' AND {where}
-        ORDER BY t.completed_at DESC""", args))[:SEARCH_LIMIT]
+    done = c.execute(f"""SELECT * FROM (SELECT {TASK_COLS}, {LATEST} {TASK_FROM} WHERE t.state != 'open' AND {where})
+        WHERE nth = 1 ORDER BY completed_at DESC, id DESC LIMIT {SEARCH_LIMIT}""", args).fetchall()
     where, args = _matching(q, ["title", "notes"])
     projects = c.execute(f"""SELECT * FROM projects WHERE {where}
         ORDER BY state != 'open', lower(title) LIMIT {SEARCH_LIMIT}""", args).fetchall()
@@ -737,38 +745,30 @@ def search(c, q):
 def _same_repeat(t, alias="t"):
     """A repeat's instances: the repeating tasks with its title and category in its project (or H0, or the inbox),
     whatever their rule, so changing the rule keeps them one repeat; renaming it or changing its category starts a new
-    one. (SQL, args) for `alias` (tasks) and its task_categories joined as `tk`; _repeat_key() is the same in Python."""
+    one. (SQL, args) for `alias` (tasks) and its task_categories joined as `tk`; REPEAT_KEY groups rows the same way."""
     a = alias
     return (f"coalesce({a}.recur, '') != '' AND {a}.title = ? AND tk.name IS ? AND {a}.project_id IS ? AND {a}.ground = ?",
             (t["title"], t["category"], t["project_id"], t["ground"]))
 
 
-def _repeat_key(t):
-    """A repeat's instances share this (as _same_repeat() matches them); any other task is its own."""
-    return (t["title"], (t["category"] or "").casefold(), t["project_id"], t["ground"]) if t["recur"] else t["id"]
-
-
-def _one_per_repeat(rows, key=_repeat_key):
-    """Closed tasks, newest first, with only the latest of each repeat's done instances."""
-    seen, out = set(), []
-    for t in rows:
-        if key(t) not in seen:
-            seen.add(key(t))
-            out.append(t)
-    return out
+# A repeat's instances share this PARTITION BY key (as _same_repeat() matches them; tk.name is NOCASE); any other task
+# is its own. LATEST numbers each one's rows newest first: `nth = 1` keeps a repeat's latest closed instance only.
+REPEAT_KEY = "CASE WHEN coalesce(t.recur, '') = '' THEN t.id END, t.title, tk.name, t.project_id, t.ground"
+LATEST = f"row_number() OVER (PARTITION BY {REPEAT_KEY} ORDER BY t.completed_at DESC, t.id DESC) AS nth"
 
 
 def suggest(c, q, limit=10):
     """The best fuzzy title matches among tasks (done ones too, a repeat's latest only), projects, horizons and
     reference. Titles containing every query word come first, so scattered-letter matches can't crowd them out;
     then open items before done ones."""
-    cols = f"""t.id, {LABEL} AS title, t.title AS bare_title, tk.name AS category, t.state, t.step, t.ground, t.recur,
-      t.project_id, p.title AS project_title"""
-    tasks = c.execute(f"""SELECT {cols}, ({INBOX}) AS inbox FROM tasks t LEFT JOIN projects p ON p.id = t.project_id
-        {CATEGORY_JOIN} ORDER BY t.state != 'open', t.completed_at DESC""").fetchall()  # no notes: only titles count
-    rows = [("task", r) for r in tasks if r["state"] == "open"]
-    rows += [("task", r) for r in _one_per_repeat((r for r in tasks if r["state"] != "open"),
-                                                 key=lambda r: _repeat_key({**r, "title": r["bare_title"]}))]
+    cols = f"""t.id, {LABEL} AS title, tk.name AS category, t.state, t.step, t.ground, t.recur, t.project_id,
+      t.completed_at, p.title AS project_title, ({INBOX}) AS inbox"""
+    # Every open task; of the closed ones a repeat's latest only (LATEST, open and closed numbered apart). No notes:
+    # only titles count.
+    rows = [("task", r) for r in c.execute(f"""SELECT * FROM (SELECT {cols},
+          row_number() OVER (PARTITION BY t.state = 'open', {REPEAT_KEY} ORDER BY t.completed_at DESC, t.id DESC) AS nth
+        FROM tasks t LEFT JOIN projects p ON p.id = t.project_id {CATEGORY_JOIN})
+        WHERE state = 'open' OR nth = 1 ORDER BY state != 'open', completed_at DESC, id DESC""")]
     rows += [("project", r) for r in c.execute("SELECT id, title, state FROM projects")]
     rows += [("horizon", r) for r in c.execute("SELECT id, title, level FROM horizons")]
     rows += [("reference", r) for r in c.execute("SELECT id, title FROM reference")]
@@ -969,9 +969,11 @@ def done_tasks(c, limit=100, project_id=None, ground=None, state="done", since=N
     if ground is not None:
         where += " AND t.ground = ?"
         args.append(ground)
-    rows = c.execute(f"{TASK_SELECT} WHERE {where} ORDER BY t.completed_at DESC, t.id DESC LIMIT ?",
+    if once:
+        return c.execute(f"""SELECT * FROM (SELECT {TASK_COLS}, {LATEST} {TASK_FROM} WHERE {where})
+            WHERE nth = 1 ORDER BY completed_at DESC, id DESC LIMIT ?""", (*args, limit)).fetchall()
+    return c.execute(f"{TASK_SELECT} WHERE {where} ORDER BY t.completed_at DESC, t.id DESC LIMIT ?",
                      (*args, limit)).fetchall()
-    return _one_per_repeat(rows) if once else rows
 
 
 def open_projects(c):
