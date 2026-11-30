@@ -8,6 +8,6 @@ if git diff --cached --name-only | grep -qE '^(templates|static)/'; then
 else
   uv run pytest -q -x
 fi || {
-  echo "pre-commit: tests fail, commit refused (git commit --no-verify to override)." >&2
+  echo "pre-commit: tests fail, commit refused." >&2
   exit 1
 }
