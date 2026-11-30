@@ -195,6 +195,17 @@ const TICKED = /^\s*(?:[-*+]|\d+[.)]) \[[xX]\](?: |$)/m;
 const TICKED_ALL = /^(\s*(?:[-*+]|\d+[.)]) \[)[xX](\](?: |$))/gm;
 
 // --- One editor per notes textarea ---
+// Each editor's reveal(), by its element. One selectionchange listener serves them all: it updates the editor the caret
+// is in and the one it just left (hiding that one's markers), not every editor on the page.
+const reveals = new Map();
+let revealed = null;
+document.addEventListener("selectionchange", () => {
+  const at = getSelection().anchorNode;
+  const ed = at ? [...reveals.keys()].find(e => e.contains(at)) ?? null : null;
+  if (revealed && revealed !== ed) reveals.get(revealed)();
+  if (ed) reveals.get(ed)();
+  revealed = ed;
+});
 function editor(ta) {
   const ed = document.createElement("div");
   ed.className = "md-editor";
@@ -263,7 +274,7 @@ function editor(ta) {
         n.classList.toggle("md-on", !!sel && pos <= sel[1] && pos + n.textContent.length >= sel[0]);
     }
   }
-  document.addEventListener("selectionchange", () => reveal());
+  reveals.set(ed, reveal);
 
   // Undo history (re-rendering clears the browser's own).
   const start = ta.value.replace(/\r\n?/g, "\n");

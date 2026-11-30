@@ -36,6 +36,7 @@ def conn():
 def close_db(_exc):
     c = g.pop("db", None)
     if c is not None:
+        c.execute("PRAGMA optimize")  # refreshes the statistics ANALYZE made, when the data has changed enough
         c.close()
 
 

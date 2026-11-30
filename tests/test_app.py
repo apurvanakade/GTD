@@ -639,14 +639,19 @@ END:VCALENDAR
 
 
 def test_calendar_shows_external_events(client, conn, monkeypatch, new_york):
-    fetched = []
-    monkeypatch.setattr(extcal, "fetch", lambda url: fetched.append(url) or (ICS if "ok" in url else 1 / 0))
+    fetched, both = [], threading.Barrier(2, timeout=5)
+
+    def fetch(url):
+        fetched.append(url)
+        both.wait()  # the first fetches run side by side: one after the other, the first would time out here
+        return ICS if "ok" in url else 1 / 0
+    monkeypatch.setattr(extcal, "fetch", fetch)
     monkeypatch.setattr(extcal, "_feeds", {})
     monkeypatch.setitem(app.config, "CALENDARS", extcal.parse_config("My_Cal=webcal://ok.test/a.ics Work=https://bad.test"))
     db.add_task(conn, "dentist", step="next", ground=1, due_date="2026-10-22")
     html = client.get("/calendar?w=2026-10-22").data.decode()
     days = {d: cell for d, cell in re.findall(r'<td data-date="([\d-]+)"(.*?)</td>', html, re.S)}
-    assert fetched == ["https://ok.test/a.ics", "https://bad.test"]
+    assert sorted(fetched) == ["https://bad.test", "https://ok.test/a.ics"]
     assert days["2026-10-19"].count("> Standup<") == 1 and days["2026-10-21"].count("> Standup<") == 1  # the repeat
     assert "Standup" not in days["2026-10-20"]
     assert "<b>10:00</b> Standup" in days["2026-10-19"]  # in local time
