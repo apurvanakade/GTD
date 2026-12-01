@@ -9,7 +9,7 @@ from flask import abort, flash, redirect, render_template, request, url_for
 
 import ai
 import db
-from .core import ago, app, back, conn, fetched, local_date, midnight, now, short_date, today
+from .core import ago, app, back, conn, days_ago, fetched, local_date, midnight, now, short_date, today
 
 
 # The weekly review's steps in sections: Allen's get current split in two (actions, then plans), get creative (ideas),
@@ -27,10 +27,11 @@ REVIEW_NAMES = {key: name for _, steps in REVIEW_PHASES for key, name in steps}
 REVIEW_STEPS = tuple(REVIEW_NAMES)
 
 # The weekly review's summary (make_summary(); its prompt is ai.SUMMARIZE).
-SUMMARY_PARTS = (("moved", "Done"), ("slipping", "Slipping"), ("ahead", "Ahead"))  # the report's sections, in order
 SUMMARY_FIGURES = (("done", "Tasks done"), ("done_projects", "Projects done"), ("overdue", "Overdue"),
                    ("waiting", "Waiting"), ("inbox", "Inbox"))  # the report's counts, from the digest, not from Claude
 SUMMARY_MOST = 40  # the rows of each kind the digest lists; the rest are counted
+SUMMARY_THEMES, SUMMARY_QUESTIONS = 4, 5  # the most of each kept from Claude's answer
+SUMMARY_AHEAD = 14  # days: the summary's Ahead lists the dated tasks this far on that don't repeat
 SUMMARY_RETRY = timedelta(minutes=10)  # after no answer, how long the page doesn't ask on its own
 _summary_failed = None  # when make_summary() last got no answer (this process)
 
@@ -72,7 +73,8 @@ def saved_summary():
         with open(summary_file(), encoding="utf-8") as f:
             saved = json.load(f)
         date.fromisoformat(saved["since"]), date.fromisoformat(saved["made"])
-        return saved if saved["week"] == week() and isinstance(saved["parts"], dict) and isinstance(saved["figures"], dict) else None
+        return saved if saved["week"] == week() and isinstance(saved["headline"], str) and isinstance(saved["themes"], list) \
+            and isinstance(saved["questions"], list) and isinstance(saved["figures"], dict) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 
@@ -80,7 +82,8 @@ def saved_summary():
 def make_summary():
     """Ask Claude for the summary of the seven days ending today from the review's digest (db.review_digest(): titles,
     dates and warnings, no notes) and save it with those days and the digest's counts; None, saving nothing, with no
-    key or no usable answer. Its decisions keep only tasks and projects the digest listed."""
+    key or no usable answer. Its questions keep only tasks and projects the digest listed as something to decide
+    (not what is merely dated ahead)."""
     global _summary_failed
     since = today() - timedelta(days=6)
     d = db.review_digest(conn(), today(), midnight(since))
@@ -92,34 +95,49 @@ def make_summary():
     def day(iso):  # a date in words, so Claude copies the weekday and never computes it
         return iso and short_date(date.fromisoformat(iso))
 
-    def due(t):
-        return t["due_date"] and f"due {day(t['due_date'])}"
+    def due(t, word="due"):  # with how long ago when past, so Claude needn't count days
+        if not t["due_date"]:
+            return None
+        on = date.fromisoformat(t["due_date"])
+        return f"{word} {day(t['due_date'])}" + (f" ({days_ago(on)})" if on < today() else "")
+
+    def added(t):  # when it was written down; nothing records when a task began waiting
+        return f"added {ago(t['created_at'])}"
 
     sections = (
         ("Finished in these seven days", [task(t) for t in d["done"]] + [f"project {p['id']}: {p['title']} (the whole project)" for p in d["done_projects"]]),
         ("Overdue", [task(t, due(t)) for t in d["overdue"]]),
         ("Projects with a warning", [f"project {p['id']}: {p['title']}: {p['warning']}" for p in d["flagged"]]),
-        ("Waiting for", [task(t, t["due_date"] and f"follow up {day(t['due_date'])}") for t in d["waiting"]]),
+        ("Waiting for", [task(t, added(t), due(t, "follow up")) for t in d["waiting"]]),
         ("Dated in the next two weeks", [task(t, due(t), t["recur"] and f"repeats {t['recur']}") for t in d["ahead"]]),
-        ("Someday ideas", [task(t) for t in d["someday"]]))
-    known = {"task": {t["id"] for k in ("overdue", "waiting", "ahead", "someday") for t in d[k][:SUMMARY_MOST]},
+        ("Someday ideas", [task(t, added(t)) for t in d["someday"]]))
+    known = {"task": {t["id"] for k in ("overdue", "waiting", "someday") for t in d[k][:SUMMARY_MOST]},
              "project": {p["id"] for p in d["flagged"][:SUMMARY_MOST]}}
     asked = (f"Today: {short_date(today())}\nThe seven days: {short_date(since)} to today\n"
              f"Inbox: {d['inbox']} items\n\n") + "\n\n".join(
         f"{name}:\n" + ("\n".join(f"- {line}" for line in lines[:SUMMARY_MOST]) or "- nothing")
         + (f"\n- and {len(lines) - SUMMARY_MOST} more" if len(lines) > SUMMARY_MOST else "") for name, lines in sections)
-    a = ai.ask_json(ai.SUMMARIZE, asked, ai.SUMMARY, max_tokens=4000, timeout=30)
-    parts = {k: " ".join(a[k].split()) for k, _ in SUMMARY_PARTS if a and isinstance(a.get(k), str) and a[k].strip()}
-    if not parts:
+    a = ai.ask_json(ai.SUMMARIZE, asked, ai.SUMMARY, model=ai.SUMMARY_MODEL, max_tokens=4000, timeout=60) or {}
+
+    def text(x, most=200):  # one line, or "" for anything but a string
+        return " ".join(x.split())[:most] if isinstance(x, str) else ""
+
+    def items(key):
+        return [x for x in a.get(key) if isinstance(x, dict)] if isinstance(a.get(key), list) else []
+
+    headline = text(a.get("headline"))
+    themes = [(text(x.get("name"), 40), text(x.get("gist"))) for x in items("themes")]
+    themes = [(name, gist) for name, gist in themes if name and gist][:SUMMARY_THEMES]
+    questions = []
+    for x in items("questions"):
+        if x.get("id") in known.get(x.get("kind"), ()) and (x["kind"], x["id"]) not in [(k, i) for k, i, _ in questions]:
+            questions.append((x["kind"], x["id"], text(x.get("ask"))))
+    if not (headline or themes):
         _summary_failed = now()
         return None
-    decisions = []
-    for x in a["decisions"] if isinstance(a.get("decisions"), list) else []:
-        if isinstance(x, dict) and x.get("id") in known.get(x.get("kind"), ()) and (x["kind"], x["id"]) not in [(k, i) for k, i, _ in decisions]:
-            decisions.append((x["kind"], x["id"], " ".join(x["why"].split())[:200] if isinstance(x.get("why"), str) else ""))
     figures = {k: d[k] if k == "inbox" else len(d[k]) for k, _ in SUMMARY_FIGURES}
     saved = {"week": week(), "since": since.isoformat(), "made": today().isoformat(), "figures": figures,
-             "parts": parts, "decisions": decisions}
+             "headline": headline, "themes": themes, "questions": questions[:SUMMARY_QUESTIONS]}
     # A temp file of its own beside it, then replaced in one step: two writers at once can't mix their halves.
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=os.path.dirname(summary_file()), prefix=".summary-",
                                      suffix=".tmp", delete=False) as f:
@@ -135,18 +153,22 @@ def make_summary():
 
 def shown_summary(saved):
     """A saved summary as the page shows it: the days it covers (`since` to `made`, the day it was written), its
-    `figures` and `parts`, each (label, value), and its decisions still open, each (url, title, why)."""
+    `figures`, each (label, value), its `headline` and `themes` (name, gist), what's `ahead` as it is now (each day
+    with its dated tasks that don't repeat, (date, [(url, label)])), and its `questions` still open, each
+    (url, title, ask)."""
     if not saved:
         return None
-    c, decisions = conn(), []
-    for kind, id, why in saved["decisions"]:
+    c, questions, ahead = conn(), [], {}
+    for kind, id, ask in saved["questions"]:
         r = db.get_task(c, id) if kind == "task" else db.get_project(c, id)
         if r and r["state"] == "open":
-            decisions.append((url_for(f"{kind}_view", id=id), r["label"] if kind == "task" else r["title"], why))
+            questions.append((url_for(f"{kind}_view", id=id), r["label"] if kind == "task" else r["title"], ask))
+    for t in db.dated_ahead(c, today(), SUMMARY_AHEAD, repeats=False):
+        ahead.setdefault(date.fromisoformat(t["due_date"]), []).append((url_for("task_view", id=t["id"]), t["label"]))
     return {"since": date.fromisoformat(saved["since"]), "made": date.fromisoformat(saved["made"]),
             "figures": [(label, saved["figures"].get(k, 0)) for k, label in SUMMARY_FIGURES],
-            "parts": [(label, saved["parts"][k]) for k, label in SUMMARY_PARTS if saved["parts"].get(k)],
-            "decisions": decisions}
+            "headline": saved["headline"], "themes": saved["themes"], "ahead": list(ahead.items()),
+            "questions": questions}
 
 
 @app.post("/review/summary")

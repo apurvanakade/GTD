@@ -1,7 +1,7 @@
-{#- The weekly review's summary (gtd/review.py: review_summary(), with an API key only), laid out as a report: the seven
-    days it covers, their counts, what was done, what is slipping and what is ahead, then what needs a decision,
-    each opening its record. Kept in a file for the week; none yet, the block is empty and static/misc.js asks for
-    it once the page is in. ↻ writes it again. #}
+{#- The weekly review's summary (gtd/review.py: review_summary(), with an API key only): the seven days it covers,
+    Claude's headline, the counts, Claude's themes of the work done, the dated tasks ahead that don't repeat (live,
+    not saved), then Claude's questions, each opening its record. Kept in a file for the week; none yet, the block
+    is empty and static/misc.js asks for it once the page is in. ↻ writes it again. #}
 <section class="review-summary"{% if not summary %} data-load hidden{% endif %}>
 {%- if summary %}
   <header>
@@ -9,9 +9,13 @@
     <span class="range">{{ summary.since|short_date }} – {{ summary.made|short_date }}</span>
     <button type="button" class="icon regenerate" title="Written {{ summary.made|short_date }} · write it again" aria-label="Write the summary again">↻</button>
   </header>
+  {% if summary.headline %}<p class="headline">{{ summary.headline }}</p>{% endif %}
   <dl class="figures">{% for label, n in summary.figures %}<div><dt>{{ label }}</dt><dd>{{ n }}</dd></div>{% endfor %}</dl>
-  <dl class="parts">{% for label, text in summary.parts %}<div><dt>{{ label }}</dt><dd>{{ text }}</dd></div>{% endfor %}</dl>
-  {% if summary.decisions %}<h3>Needs a decision</h3>
-  <ol class="plain">{% for url, title, why in summary.decisions %}<li><a href="{{ url }}">{{ title }}</a><span class="hint">{{ why }}</span></li>{% endfor %}</ol>{% endif %}
+  {% if summary.themes %}<div class="part"><h3>Done</h3>
+  <dl class="rows themes">{% for name, gist in summary.themes %}<div><dt>{{ name }}</dt><dd>{{ gist }}</dd></div>{% endfor %}</dl></div>{% endif %}
+  {% if summary.ahead %}<div class="part"><h3>Ahead</h3>
+  <dl class="rows ahead">{% for day, tasks in summary.ahead %}<div><dt>{{ day|short_date }}</dt><dd>{% for url, title in tasks %}<a href="{{ url }}">{{ title }}</a>{% endfor %}</dd></div>{% endfor %}</dl></div>{% endif %}
+  {% if summary.questions %}<div class="part"><h3>Decide</h3>
+  <ol class="plain">{% for url, title, ask in summary.questions %}<li><a href="{{ url }}">{{ title }}</a><span class="hint">{{ ask }}</span></li>{% endfor %}</ol></div>{% endif %}
 {%- endif %}
 </section>
