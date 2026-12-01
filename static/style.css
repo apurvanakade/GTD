@@ -617,7 +617,7 @@ li.task:has(> .title, > .name > .title) { cursor: pointer; }
 .review h2 + .hint { max-width: 65ch; margin-bottom: 12px; }
 .review > li > h2 { margin-top: 14px; }
 /* The weekly review's summary (_review_summary.html), above the steps, laid out as a report on a card: a head line
-   (its name, the days covered, ↻), the week's counts, three labelled paragraphs, then what needs a decision. */
+   (its name, the days covered, ↻), Claude's headline, the week's counts, then Done, Ahead and Decide. */
 .review-summary { margin: 12px 0 28px; max-width: 46rem; padding: 16px 20px 18px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
 .review-summary > header { position: relative; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 12px; padding: 0 28px 0 0; }
 .review-summary h2 { margin: 0; font-size: 1rem; white-space: nowrap; }
