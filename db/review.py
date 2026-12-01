@@ -81,12 +81,18 @@ def review_digest(c, today, since, days=14):
     only) and `done_projects`, what is `overdue`, the `flagged` (⚠) projects, the `waiting` tasks, the `someday`
     ideas up for review, the open dated tasks `ahead` (today to `days` on; not a someday's tickler) and how many
     items the `inbox` holds. Rows, as the review's own steps list them."""
-    ahead = c.execute(f"""{TASK_SELECT} WHERE {DUE} AND t.due_date BETWEEN ? AND ? ORDER BY t.due_date, t.id""",
-                      (today.isoformat(), (today + timedelta(days=days)).isoformat())).fetchall()
     return {"done": done_tasks(c, since=since, once=True), "done_projects": closed_projects(c, "done", since=since),
             "overdue": overdue(c, today), "flagged": [p for p in projects(c) if p["warning"]],
-            "waiting": tasks_with_step(c, "waiting"), "someday": someday_to_review(c, today), "ahead": ahead,
-            "inbox": counts(c, today)["inbox"]}
+            "waiting": tasks_with_step(c, "waiting"), "someday": someday_to_review(c, today),
+            "ahead": dated_ahead(c, today, days), "inbox": counts(c, today)["inbox"]}
+
+
+def dated_ahead(c, today, days=14, repeats=True):
+    """The open dated tasks from today to `days` on, by date (not a someday's tickler); without the repeating ones
+    (the routine) with repeats=False."""
+    routine = "" if repeats else " AND coalesce(t.recur, '') = ''"
+    return c.execute(f"""{TASK_SELECT} WHERE {DUE} AND t.due_date BETWEEN ? AND ?{routine} ORDER BY t.due_date, t.id""",
+                     (today.isoformat(), (today + timedelta(days=days)).isoformat())).fetchall()
 
 
 def reviewed_at(c, id, table="project"):
