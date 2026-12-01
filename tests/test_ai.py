@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+import ai
 import db
 import gtd.smart_add
 from app import app
@@ -266,42 +267,54 @@ def test_reading_gives_up_quietly(client, conn, fake_ai):
     assert read(client, id) == NOTHING and db.get_task(conn, id)["due_date"] is None
 
 
+def summary_answer(headline="", themes=(), questions=()):
+    return {"headline": headline, "themes": [{"name": n, "gist": g} for n, g in themes],
+            "questions": [{"kind": k, "id": i, "ask": a} for k, i, a in questions]}
+
+
 def test_review_summary(client, conn, fake_ai, tmp_path):
     seed(conn)
     assert 'class="review-summary" data-load hidden' in client.get("/review").get_data(as_text=True)  # none yet: asked for by JS
-    fake_ai.answer = {"moved": " A quiet  week. ", "slipping": "", "ahead": "Bins on Fri Oct 23.", "decisions": [
-        {"kind": "task", "id": 2, "why": "three weeks overdue"}, {"kind": "project", "id": 2, "why": "no next action"},
-        {"kind": "task", "id": 999, "why": "no such task"}, {"kind": "project", "id": 4, "why": "not in the digest"},
-        {"kind": "task", "id": 2, "why": "said twice"}, {"kind": "goal", "id": 1, "why": ""}, "junk"]}
+    fake_ai.answer = summary_answer(" A quiet  week. ", [("Home", "Kettle descaled"), ("", "no name"), ("Work", "  ")], [
+        ("task", 2, "Still buying them?"), ("project", 2, "What is the next step?"), ("task", 999, "no such task"),
+        ("project", 4, "not in the digest"), ("task", 2, "said twice"), ("task", 7, "dated ahead: not a decision")])
+    fake_ai.answer["questions"] += [{"kind": "goal", "id": 1, "ask": ""}, "junk"]
     r = client.post("/review/summary")
     html = r.get_data(as_text=True)
     assert r.status_code == 200 and "Written Thu Oct 22" in html
     assert '<span class="range">Fri Oct 16 – Thu Oct 22</span>' in html  # the seven days it covers
-    # A report: the digest's counts, then the parts that say something, each under its label.
+    # The headline, the digest's counts, the themes that say something, then the dated tasks ahead that don't repeat.
+    assert '<p class="headline">A quiet week.</p>' in html
     assert re.findall(r"<div><dt>([^<]+)</dt><dd>([^<]+)</dd></div>", html) == [
-        ("Tasks done", "2"), ("Projects done", "1"), ("Overdue", "1"), ("Waiting", "3"), ("Inbox", "3"),
-        ("Done", "A quiet week."), ("Ahead", "Bins on Fri Oct 23.")]
-    assert re.findall(r'<a href="(/\w+/\d+)">([^<]+)</a><span class="hint">([^<]+)<', html) == [
-        ("/tasks/2", "buy tiles", "three weeks overdue"), ("/projects/2", "Stalled", "no next action")]
+        ("Tasks done", "2"), ("Projects done", "1"), ("Overdue", "1"), ("Waiting", "3"), ("Inbox", "3"), ("Home", "Kettle descaled")]
+    ahead = re.search(r'<dl class="rows ahead">(.*?)</dl>', html).group(1)
+    assert [(day, re.findall(r'<a href="/tasks/\d+">([^<]+)</a>', tasks)) for day, tasks in
+            re.findall(r"<dt>([^<]+)</dt><dd>(.*?)</dd>", ahead)] == [
+        ("Thu Oct 22", ["quote from Bob"]), ("Sat Oct 24", ["call mum"]), ("Tue Oct 27", ["parcel from Ann"])]  # no vacuum, no bins
+    assert re.findall(r'<li><a href="(/\w+/\d+)">([^<]+)</a><span class="hint">([^<]+)<', html) == [
+        ("/tasks/2", "buy tiles", "Still buying them?"), ("/projects/2", "Stalled", "What is the next step?")]
     sent = fake_ai.calls[0]
+    assert sent["model"] == ai.SUMMARY_MODEL == "claude-sonnet-5-5"
     asked = sent["messages"][0]["content"]
-    assert "task 2: buy tiles (Kitchen), due Thu Oct 1" in asked and "project 2: Stalled: No next action, no desired outcome" in asked
-    assert "parcel from Ann (H0), follow up Tue Oct 27\n" in asked and "since" not in asked  # no age: nothing records when it began waiting
+    assert "task 2: buy tiles (Kitchen), due Thu Oct 1 (3w ago)" in asked and "project 2: Stalled: No next action, no desired outcome" in asked
+    assert "parcel from Ann (H0), added today, follow up Tue Oct 27\n" in asked  # how long ago it was written down; not "since"
     assert "Done proj" in asked and "descale kettle" in asked and "Inbox: 3" in asked and "Today: Thu Oct 22\n" in asked
     assert "2026-" not in asked  # every date in words: Claude copies a weekday, never works one out
     assert "The seven days: Fri Oct 16 to today" in asked
     assert "from email" not in asked and "Plumber" not in asked  # no notes, no reference
-    assert sent["system"][0]["cache_control"] == {"type": "ephemeral"} and fake_ai.options == {"timeout": 30}
+    assert sent["system"][0]["cache_control"] == {"type": "ephemeral"} and fake_ai.options == {"timeout": 60}
     # Kept for the week, in a file beside the database: the page shows it, and it isn't asked again.
     assert (tmp_path / "review-summary.json").exists()
     page = client.get("/review").get_data(as_text=True)
     assert "A quiet week." in page and "data-load" not in page and client.post("/review/summary").status_code == 200
     assert len(fake_ai.calls) == 1
     db.complete_task(conn, 2, TODAY)  # decided since: no longer listed
-    assert "three weeks overdue" not in client.get("/review").get_data(as_text=True)
-    fake_ai.answer = {"moved": "", "slipping": "Second take.", "ahead": "", "decisions": []}
-    assert "<dt>Slipping</dt><dd>Second take.</dd>" in client.post("/review/summary", data={"fresh": "1"}).get_data(as_text=True)  # ↻
-    assert len(fake_ai.calls) == 2
+    db.complete_task(conn, 7, TODAY)  # Ahead is as it is now, not as it was written
+    page = client.get("/review").get_data(as_text=True)
+    assert "Still buying them?" not in page and "call mum" not in page
+    fake_ai.answer = summary_answer(themes=[("Work", "Second take.")])  # themes alone will do
+    html = client.post("/review/summary", data={"fresh": "1"}).get_data(as_text=True)  # ↻
+    assert "<dt>Work</dt><dd>Second take.</dd>" in html and "headline" not in html and len(fake_ai.calls) == 2
     fake_ai.error = TimeoutError("slow")  # a failed ↻ keeps the one there is
     assert client.post("/review/summary", data={"fresh": "1"}).status_code == 204
     assert "Second take." in client.get("/review").get_data(as_text=True)
@@ -311,17 +324,19 @@ def test_review_summary(client, conn, fake_ai, tmp_path):
     assert "Second take." not in page and 'class="review-summary" data-load hidden' in page
     n = len(fake_ai.calls)
     assert client.post("/review/summary").status_code == 204 and len(fake_ai.calls) == n  # not asked again straight away
-    fake_ai.error, fake_ai.answer = None, {"moved": "", "slipping": " ", "ahead": "", "decisions": []}  # an empty one is none
+    fake_ai.error, fake_ai.answer = None, summary_answer(" ", questions=[("task", 4, "Chase Bob?")])  # no headline, no themes: none
     assert client.post("/review/summary", data={"fresh": "1"}).status_code == 204
-    # One saved before it was a report (a single text, no days or counts) isn't shown: the page asks for a new one.
-    (tmp_path / "review-summary.json").write_text(json.dumps({"week": "2026-W44", "made": "2026-10-26", "summary": "Old shape.", "decisions": []}))
+    # One saved in an older shape (the paragraphs before) isn't shown: the page asks for a new one.
+    (tmp_path / "review-summary.json").write_text(json.dumps({"week": "2026-W44", "since": "2026-10-20", "made": "2026-10-26",
+                                                               "figures": {}, "parts": {"moved": "Old shape."}, "decisions": []}))
     page = client.get("/review").get_data(as_text=True)
     assert "Old shape." not in page and 'class="review-summary" data-load hidden' in page
 
 
 def test_the_summary_is_written_through_a_temp_file_of_its_own(client, conn, fake_ai, tmp_path):
     (tmp_path / "review-summary.json.tmp").mkdir()  # another writer's fixed temp name in the way
-    fake_ai.answer = {"moved": "A week.", "slipping": "", "ahead": "", "decisions": []}
+    fake_ai.answer = summary_answer("A week.")
     assert client.post("/review/summary").status_code == 200
-    assert json.loads((tmp_path / "review-summary.json").read_text())["parts"]
+    assert json.loads((tmp_path / "review-summary.json").read_text())["headline"] == "A week."
     assert sorted(p.name for p in tmp_path.iterdir() if "summary" in p.name) == ["review-summary.json", "review-summary.json.tmp"]
+
