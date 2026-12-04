@@ -12,7 +12,7 @@
   <span class="name"><a class="title" href="{{ url_for('task_view', id=t.id) }}">{{ t.label }}</a>
     {%- if project and t.project_title %} <a class="proj" href="{{ url_for('project_view', id=t.project_id) }}">{{ t.project_title }}</a>
     {%- elif project and t.ground %} <a class="proj" href="{{ url_for('horizons_view') }}" title="Ground level: no project, on purpose">H0</a>{% endif %}
-    {%- if t.contexts %} <span class="ctx">{% for n in t.contexts.split() %}@{{ n }}{{ ' ' if not loop.last }}{% endfor %}</span>{% endif %}</span>
+    {%- if t.contexts %} <span class="ctx">{% for n in t.contexts.split() %}<span class="{{ ctx_class(n) }}">@{{ n }}</span>{{ ' ' if not loop.last }}{% endfor %}</span>{% endif %}</span>
   <span class="meta">
     {# On a project page (project=False) every step is named; elsewhere only a later one stands out. #}
     {% if not project and t.project_id and not closed %}<span class="step">{{ t.step }}</span>{% elif t.step == 'later' and not closed %}<span>{{ t.step }}</span>{% endif %}

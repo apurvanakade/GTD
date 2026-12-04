@@ -25,7 +25,7 @@ import {contextName, sameName} from './fields.js';
       markReading();
     } catch { location.reload(); }
   };
-  let stale = false;  // a rename or delete: the rows under the overlay no longer hold
+  let stale = false;  // a rename, delete or reorder: the rows under the overlay no longer hold
   const setFilter = ids => { document.cookie = `contexts=${ids.join('-')}; path=/; max-age=31536000; SameSite=Lax`; };
   const menu = document.querySelector('.ctx-menu'), picks = () => [...(menu?.querySelectorAll('.ctx-pick') ?? [])];
   const saveFilter = () => {  // Site info's ticks hold the filter; the context menu mirrors them
@@ -41,6 +41,14 @@ import {contextName, sameName} from './fields.js';
   let renaming = Promise.resolve();
   dialog.addEventListener('cancel', () => { if (dialog.contains(document.activeElement)) document.activeElement.blur(); });
   dialog.addEventListener('close', async () => { await renaming; if (stale) location.reload(); });
+  // A context's color is its place in the order counted from the bottom (ctx_class(), gtd/core.py, CONTEXT_COLORS):
+  // a reorder recolors the @s here at once, and the page once the order is saved and the overlay closes.
+  list?.addEventListener('reordered', e => {
+    const ats = [...list.querySelectorAll('li .at')];
+    ats.forEach((at, i) => { at.className = `at c-${(ats.length - 1 - i) % 6}`; });
+    stale = true;
+    renaming = Promise.all([renaming, e.detail]);
+  });
   const clearFilter = () => {
     list?.querySelectorAll('input[type=checkbox]').forEach(c => { c.checked = false; });
     saveFilter();

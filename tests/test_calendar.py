@@ -197,23 +197,26 @@ def test_calendar_shows_external_events(client, conn, monkeypatch, new_york):
     assert "Late show" not in days["2026-10-23"]  # 20:00–24:00 local stays on its day
     assert "<b>20:30</b> Late dinner" in days["2026-10-24"]  # Oct 25 in UTC, but the week's last day here
     assert "Called off" not in html
-    assert re.search(r'class="x-1">Work <i class="warn" title="Couldn.{1,5}t fetch: ZeroDivisionError', html)
+    assert re.search(r'class="x">Work <i class="warn" title="Couldn.{1,5}t fetch: ZeroDivisionError', html)
     client.get("/calendar?w=2026-10-22")
     assert len(fetched) == 2  # cached
 
 
-def test_calendar_colors_tasks_by_kind(client, conn):
-    act = db.add_project(conn, "Act")
-    db.add_task(conn, "nexty", step="next", project_id=act, due_date="2026-10-23")
-    db.add_task(conn, "stepy", step="later", project_id=act, due_date="2026-10-23")
-    db.add_task(conn, "groundy", step="next", ground=1, due_date="2026-10-23")
-    someday(conn, "dreamy", "2026-10-23")  # its tickler
-    db.add_task(conn, "waity", step="waiting", project_id=act, due_date="2026-10-23")
+def test_calendar_colors_tasks_by_context(client, conn):
+    db.add_task(conn, "desky", step="next", ground=1, due_date="2026-10-23", contexts=["desk"])
+    db.add_task(conn, "bothy", step="next", ground=1, due_date="2026-10-23", recur="weekly",
+                contexts=["desk", "home"])  # home is newer, so first in the contexts' order
+    db.add_task(conn, "plainy", step="waiting", ground=1, due_date="2026-10-23")
+    db.add_task(conn, "loosey", step="next", ground=1, contexts=["desk"])
     html = client.get("/calendar").data.decode()
-    for kind, title in (("next", "nexty"), ("later", "stepy"), ("next", "groundy"), ("someday", "dreamy"),
-                        ("waiting", "waity")):
-        assert re.search(rf'class="ev k-{kind}[^"]*">[^<]*{title}<', html), kind
-    assert 'class="legend"' in html
+    assert re.search(r'class="ev c-0">[^<]*desky<', html)  # places count from the bottom of the order
+    assert re.search(r'class="ev c-1 rep">↻ [^<]*bothy<', html)  # its first context's color; a repeat recedes
+    assert re.search(r'class="ev ">[^<]*plainy<', html)  # no context, no color, whatever its step
+    assert '<p class="legend"><span class="c-1">@home</span><span class="c-0">@desk</span>' in html
+    assert '<span class="c-0">@desk</span>' in client.get("/next").data.decode()  # the same color on a row
+    db.add_task(conn, "newy", contexts=["fresh"])  # a new context, made on top, recolors none of the others
+    assert '<span class="c-2">@fresh</span><span class="c-1">@home</span><span class="c-0">@desk</span>' \
+        in client.get("/calendar").data.decode()
 
 
 def test_calendar_drop_moves_the_due_date(client, conn):

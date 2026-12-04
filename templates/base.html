@@ -65,7 +65,7 @@
         {% for x in contexts %}<li data-id="{{ x.id }}">
           <span class="grip" title="Drag to reorder" aria-hidden="true">⠿</span>
           <input type="checkbox" aria-label="Show @{{ x.name }} tasks"{% if x.id in filter_ids %} checked{% endif %}>
-          <span class="at" aria-hidden="true">@</span><input name="context_name" value="{{ x.name }}" aria-label="Rename @{{ x.name }}" autocomplete="off">
+          <span class="at {{ ctx_class(x.name) }}" aria-hidden="true">@</span><input name="context_name" value="{{ x.name }}" aria-label="Rename @{{ x.name }}" autocomplete="off">
           <span class="count" title="Open tasks">{{ x.open or '' }}</span>
           <button type="button" class="delete icon danger" title="Delete @{{ x.name }}" aria-label="Delete @{{ x.name }}">✕</button>
         </li>{% endfor %}
@@ -104,7 +104,7 @@
 {#- The context menu, on a filtered page: the chip's (and @'s) quick filter, a popover under the chip, so the list stays
     in view as it thins. A word turns its context on or off at once, as Site info's ticks do (static/filter.js). #}
 {% if filtered_view and contexts %}<div class="ctx-menu" id="ctx-menu" popover role="menu" aria-label="Filter by context">
-  {% for x in contexts %}<button type="button" class="ctx-pick" role="menuitemcheckbox" data-id="{{ x.id }}" aria-checked="{{ 'true' if x.id in filter_ids else 'false' }}"><kbd>{{ loop.index if loop.index < 10 }}</kbd><span class="name">@{{ x.name }}</span><span class="count" title="On this page">{{ page_counts.get(x.id, '') }}</span></button>
+  {% for x in contexts %}<button type="button" class="ctx-pick" role="menuitemcheckbox" data-id="{{ x.id }}" aria-checked="{{ 'true' if x.id in filter_ids else 'false' }}"><kbd>{{ loop.index if loop.index < 10 }}</kbd><span class="name"><span class="{{ ctx_class(x.name) }}">@</span>{{ x.name }}</span><span class="count" title="On this page">{{ page_counts.get(x.id, '') }}</span></button>
   {% endfor %}<button type="button" class="ctx-all"{% if not filter_ids %} hidden{% endif %}><kbd>0</kbd><span class="name">Show all</span></button>
 </div>{% endif %}
 <dialog class="capture-dialog">

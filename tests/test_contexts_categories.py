@@ -87,7 +87,7 @@ def test_context_filter_is_global_but_for_the_working_lists_only(client, conn):
     # Its counts are the page's own tasks in each context, filtered out or not; a task elsewhere doesn't count.
     db.add_task(conn, "solo inbox", contexts=["solo"])
     db.add_task(conn, "solo next", ground=1, step="next", contexts=["solo"])
-    count = lambda html: re.search(r'@solo</span><span class="count"[^>]*>(\d*)<', html)[1]
+    count = lambda html: re.search(r'@</span>solo</span><span class="count"[^>]*>(\d*)<', html)[1]
     assert count(client.get("/next").get_data(as_text=True)) == "1"
     assert count(client.get("/waiting").get_data(as_text=True)) == ""
     client.set_cookie("contexts", str(x["errands"]))

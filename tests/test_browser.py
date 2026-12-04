@@ -872,6 +872,7 @@ def test_dragging_across_rows_or_days_selects_no_text(page, live):
 
 
 def test_dragging_a_calendar_task_to_another_day_moves_its_due_date(page, live, conn):
+    page.set_viewport_size({"width": 1280, "height": 1100})  # the month's first and last weeks both in view
     page.goto(live + "/calendar?m=2026-10")
     ev = page.locator(".cal .ev", has_text="buy tiles")  # due Oct 1, overdue
     assert "overdue" in ev.get_attribute("class")
@@ -1454,6 +1455,7 @@ def test_a_failed_tick_off_reloads_instead_of_faking_it(page, live, conn):
 
 
 def test_a_failed_calendar_drag_reloads(page, live, conn):
+    page.set_viewport_size({"width": 1280, "height": 1100})  # the month's first and last weeks both in view
     page.goto(live + "/calendar?m=2026-10")
     page.route("**/due", lambda r: r.fulfill(status=500, body=""))
     ev = page.locator(".cal .ev", has_text="buy tiles")
@@ -2343,11 +2345,13 @@ def test_site_info_renames_deletes_and_reorders_contexts(page, live, conn):
     page.goto(live + "/next")
     page.keyboard.press("?")
     assert [x["name"] for x in db.contexts(conn)] == ["gone", "errands", "morning"]
+    assert contexts_row(page, "morning").locator(".at").get_attribute("class") == "at c-0"
     ids = {x["name"]: x["id"] for x in db.contexts(conn)}
     morning = page.locator(f'.context-list li[data-id="{ids["morning"]}"]')  # by id: its name is about to change
     with page.expect_response(lambda r: r.url.endswith("/contexts/order")):
         morning.locator(".grip").drag_to(contexts_row(page, "gone"))  # a real drag on the grip
     assert [x["name"] for x in db.contexts(conn)][0] == "morning"
+    assert morning.locator(".at").get_attribute("class") == "at c-2"  # recolored in place: colors follow the order
     # Rename, with the Enter key; the rows follow once the overlay closes.
     box = morning.locator("input[name=context_name]")
     box.fill("deep work")
