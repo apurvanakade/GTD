@@ -7,8 +7,8 @@ import logging
 import os
 
 log = logging.getLogger(__name__)
-MODEL = os.environ.get("GTD_AI_MODEL") or "claude-haiku-5-5"
-SUMMARY_MODEL = os.environ.get("GTD_AI_SUMMARY_MODEL") or "claude-sonnet-5-5"  # once a week: worth a stronger model
+MODEL = os.environ.get("GTD_AI_MODEL") or "claude-sonnet-5-5"
+SUMMARY_MODEL = os.environ.get("GTD_AI_SUMMARY_MODEL") or "claude-sonnet-5-5"
 TIMEOUT = 10.0  # seconds per try; with RETRIES, the longest a page waits is twice this
 RETRIES = 1
 _client = None

@@ -31,7 +31,7 @@ Env vars:
 - `GTD_URL`: the live URL `GTD` opens; on the server also the link a reminder's tap opens (unset: no link).
 - `GTD_CALENDARS`: external calendars shown read-only on the calendar, whitespace-separated `name=ics-url` pairs (`_` in a name is a space; `webcal://` reads as `https://`). Secret.
 - `NTFY_URL`: the ntfy topic reminders are POSTed to. Unset: no reminder thread.
-- `ANTHROPIC_API_KEY`: turns on the features that ask Claude (`ai.py`). Secret. Unset: they're off and the app works without them. `GTD_AI_MODEL`: smart add's model (default `claude-haiku-5-5`); `GTD_AI_SUMMARY_MODEL`: the weekly review summary's (default `claude-sonnet-5-5`).
+- `ANTHROPIC_API_KEY`: turns on the features that ask Claude (`ai.py`). Secret. Unset: they're off and the app works without them. `GTD_AI_MODEL`: smart add's model (default `claude-sonnet-5-5`); `GTD_AI_SUMMARY_MODEL`: the weekly review summary's (default `claude-sonnet-5-5`).
 
 ## Runtime
 
