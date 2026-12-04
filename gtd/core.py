@@ -175,11 +175,13 @@ CONTEXT_COLORS = 6  # .c-0 … .c-5 in style.css
 @app.template_global()
 def ctx_class(names):
     """The color class ("c-N", or "" for none) of the first of these contexts (space-separated, as a task's `contexts`)
-    in the contexts' order: a context's color is its place in that order, so the top ones never share one."""
+    in the contexts' order. A context's color is its place in that order counted from the bottom: a new context, made
+    on top, recolors none of the others, and any six next to each other never share one."""
     if "context_places" not in g or request.method != "GET":
-        g.context_places = {x["name"].lower(): i for i, x in enumerate(all_contexts())}
+        contexts = all_contexts()
+        g.context_places = {x["name"].lower(): (i, len(contexts) - 1 - i) for i, x in enumerate(contexts)}
     found = [g.context_places[n.lower()] for n in (names or "").split() if n.lower() in g.context_places]
-    return f"c-{min(found) % CONTEXT_COLORS}" if found else ""
+    return f"c-{min(found)[1] % CONTEXT_COLORS}" if found else ""
 
 
 def chosen_contexts():

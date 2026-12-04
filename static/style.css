@@ -13,12 +13,13 @@
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-/* Contexts' colors (ctx_class(): by place in the contexts' order), the one meaning a hue has beyond accent, warn,
-   danger and good, so none of those: an @word on a row, the calendar's stripes and legend dots (the only colored
-   stripes in the app), the @ in the menu and Site info. */
+/* Contexts' colors (ctx_class(): by place in the contexts' order, from the bottom), the one meaning a hue has beyond
+   accent, warn, danger and good, so none of those, nor grey (muted: no context, external events, repeats): an @word
+   on a row, the calendar's stripes and legend dots (the only colored stripes in the app), the @ in the menu and Site
+   info. */
 .c-0 { --k: light-dark(#0f766e, #2dd4bf); } .c-1 { --k: light-dark(#7c3aed, #a78bfa); }
 .c-2 { --k: light-dark(#c026d3, #e879f9); } .c-3 { --k: light-dark(#4d7c0f, #a3e635); }
-.c-4 { --k: light-dark(#0369a1, #38bdf8); } .c-5 { --k: light-dark(#78716c, #a8a29e); }
+.c-4 { --k: light-dark(#0369a1, #38bdf8); } .c-5 { --k: light-dark(#be185d, #f472b6); }
 .ctx [class^="c-"], .ctx-menu .name [class^="c-"], .context-list .at[class*=" c-"] { color: var(--k); }
 /* External calendars' events (GTD_CALENDARS): read-only, so no tint and a grey stripe. */
 .x { --k: var(--muted); }
@@ -939,5 +940,6 @@ a.who:hover { color: var(--fg); }
   .cal .day::before { content: attr(data-label); font-size: var(--fs-s); font-weight: 600; }
   .cal td.today .day { padding: 0 6px; }
   .cal .ev { font-size: var(--fs-m); white-space: normal; padding: 3px 6px; margin-top: 4px; }
+  .cal:not(.week) .ev { display: block; -webkit-line-clamp: unset; }  /* the month's titles whole: no hover here */
 }
 

@@ -209,11 +209,14 @@ def test_calendar_colors_tasks_by_context(client, conn):
     db.add_task(conn, "plainy", step="waiting", ground=1, due_date="2026-10-23")
     db.add_task(conn, "loosey", step="next", ground=1, contexts=["desk"])
     html = client.get("/calendar").data.decode()
-    assert re.search(r'class="ev c-1">[^<]*desky<', html)
-    assert re.search(r'class="ev c-0 rep">↻ [^<]*bothy<', html)  # its first context's color; a repeat recedes
+    assert re.search(r'class="ev c-0">[^<]*desky<', html)  # places count from the bottom of the order
+    assert re.search(r'class="ev c-1 rep">↻ [^<]*bothy<', html)  # its first context's color; a repeat recedes
     assert re.search(r'class="ev ">[^<]*plainy<', html)  # no context, no color, whatever its step
-    assert '<p class="legend"><span class="c-0">@home</span><span class="c-1">@desk</span>' in html
-    assert '<span class="c-1">@desk</span>' in client.get("/next").data.decode()  # the same color on a row
+    assert '<p class="legend"><span class="c-1">@home</span><span class="c-0">@desk</span>' in html
+    assert '<span class="c-0">@desk</span>' in client.get("/next").data.decode()  # the same color on a row
+    db.add_task(conn, "newy", contexts=["fresh"])  # a new context, made on top, recolors none of the others
+    assert '<span class="c-2">@fresh</span><span class="c-1">@home</span><span class="c-0">@desk</span>' \
+        in client.get("/calendar").data.decode()
 
 
 def test_calendar_drop_moves_the_due_date(client, conn):

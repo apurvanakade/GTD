@@ -2345,11 +2345,13 @@ def test_site_info_renames_deletes_and_reorders_contexts(page, live, conn):
     page.goto(live + "/next")
     page.keyboard.press("?")
     assert [x["name"] for x in db.contexts(conn)] == ["gone", "errands", "morning"]
+    assert contexts_row(page, "morning").locator(".at").get_attribute("class") == "at c-0"
     ids = {x["name"]: x["id"] for x in db.contexts(conn)}
     morning = page.locator(f'.context-list li[data-id="{ids["morning"]}"]')  # by id: its name is about to change
     with page.expect_response(lambda r: r.url.endswith("/contexts/order")):
         morning.locator(".grip").drag_to(contexts_row(page, "gone"))  # a real drag on the grip
     assert [x["name"] for x in db.contexts(conn)][0] == "morning"
+    assert morning.locator(".at").get_attribute("class") == "at c-2"  # recolored in place: colors follow the order
     # Rename, with the Enter key; the rows follow once the overlay closes.
     box = morning.locator("input[name=context_name]")
     box.fill("deep work")

@@ -175,7 +175,10 @@ export function keepPeeks() {
     const list = from, ids = rows(list).map(li => li.dataset.id);
     dragged.forEach(r => { r.classList.remove('dragging'); r.removeAttribute('draggable'); });
     if (out || e.dataTransfer.dropEffect === 'none') list.append(...before);
-    else if (ids.join() !== before.map(li => li.dataset.id).join()) post(list.dataset.reorder, new URLSearchParams({ids: ids.join(',')}));
+    else if (ids.join() !== before.map(li => li.dataset.id).join()) {
+      const saved = post(list.dataset.reorder, new URLSearchParams({ids: ids.join(',')}));
+      list.dispatchEvent(new CustomEvent('reordered', {detail: saved}));  // Site info's contexts recolor (filter.js)
+    }
     dragged = from = before = null;
   });
 })();
