@@ -872,6 +872,7 @@ def test_dragging_across_rows_or_days_selects_no_text(page, live):
 
 
 def test_dragging_a_calendar_task_to_another_day_moves_its_due_date(page, live, conn):
+    page.set_viewport_size({"width": 1280, "height": 1100})  # the month's first and last weeks both in view
     page.goto(live + "/calendar?m=2026-10")
     ev = page.locator(".cal .ev", has_text="buy tiles")  # due Oct 1, overdue
     assert "overdue" in ev.get_attribute("class")
@@ -1454,6 +1455,7 @@ def test_a_failed_tick_off_reloads_instead_of_faking_it(page, live, conn):
 
 
 def test_a_failed_calendar_drag_reloads(page, live, conn):
+    page.set_viewport_size({"width": 1280, "height": 1100})  # the month's first and last weeks both in view
     page.goto(live + "/calendar?m=2026-10")
     page.route("**/due", lambda r: r.fulfill(status=500, body=""))
     ev = page.locator(".cal .ev", has_text="buy tiles")

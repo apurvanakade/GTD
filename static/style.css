@@ -717,7 +717,7 @@ body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* unde
 /* Calendar. */
 .cal { width: 100%; table-layout: fixed; border-collapse: collapse; margin-top: 8px; }
 .cal th { font-size: var(--fs-xs); color: var(--muted); font-weight: 600; padding: 4px 0; text-transform: uppercase; letter-spacing: .05em; }
-.cal td { vertical-align: top; height: 88px; border: 1px solid var(--line); padding: 3px; overflow: hidden; }
+.cal td { vertical-align: top; height: 140px; border: 1px solid var(--line); padding: 3px; overflow: hidden; }
 .cal td.out { opacity: .4; }
 .cal td.today { background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .cal .day { border: 0; background: none; padding: 0 4px; font-size: var(--fs-s); color: var(--muted); border-radius: 999px; }
@@ -739,6 +739,9 @@ body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* unde
 .cal.week td { height: 320px; }
 .cal.week.two td { height: 200px; }
 .cal.week .ev { white-space: normal; }
+/* The month, the review's view: titles wrap to two lines; a hovered one shows whole (the day grows if it must). */
+.cal:not(.week) .ev { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.cal:not(.week) a.ev:hover { -webkit-line-clamp: unset; }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0; font-size: var(--fs-xs); color: var(--muted); }
 .legend span::before {
   content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 50%; background: var(--k);
