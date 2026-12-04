@@ -68,7 +68,7 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert text.startswith("Read: Home: pay rent · due Sun Nov 1 · 🔔 ") and text.endswith(" · @errands @morning · → Kitchen?")
     assert links == {"Home: pay rent": f"/tasks/{id}", "Kitchen?": "/projects/1"}  # each opens its overlay
     sent = fake_ai.calls[0]
-    assert sent["model"] == "claude-haiku-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
+    assert sent["model"] == "claude-sonnet-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
     assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
     lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
     assert "Kitchen (outcome: Kitchen retiled)" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
