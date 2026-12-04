@@ -13,11 +13,15 @@
 }
 :root[data-theme="light"] { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
-/* Task kinds: the calendar's colors and legend dots, the only colored stripes in the app. */
-.k-next { --k: #2563eb; } .k-later { --k: #a8a29e; }
-.k-waiting { --k: #d97706; } .k-someday { --k: #9333ea; } .k-inbox { --k: #e11d48; }
-/* External calendars' events (GTD_CALENDARS), by feed: read-only, so no tint, only the stripe. */
-.x-0 { --k: #0d9488; } .x-1 { --k: #65a30d; } .x-2 { --k: #64748b; }
+/* Contexts' colors (ctx_class(): by place in the contexts' order), the one meaning a hue has beyond accent, warn,
+   danger and good, so none of those: an @word on a row, the calendar's stripes and legend dots (the only colored
+   stripes in the app), the @ in the menu and Site info. */
+.c-0 { --k: light-dark(#0f766e, #2dd4bf); } .c-1 { --k: light-dark(#7c3aed, #a78bfa); }
+.c-2 { --k: light-dark(#c026d3, #e879f9); } .c-3 { --k: light-dark(#4d7c0f, #a3e635); }
+.c-4 { --k: light-dark(#0369a1, #38bdf8); } .c-5 { --k: light-dark(#78716c, #a8a29e); }
+.ctx [class^="c-"], .ctx-menu .name [class^="c-"], .context-list .at[class*=" c-"] { color: var(--k); }
+/* External calendars' events (GTD_CALENDARS): read-only, so no tint and a grey stripe. */
+.x { --k: var(--muted); }
 /* Done and Someday fold into bands. */
 .band { margin-top: 14px; }
 .band > summary { font-size: var(--fs-s); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; padding: 4px 0; list-style: none; }
@@ -725,6 +729,8 @@ body:not(.nav-hidden) .review-steps { top: calc(var(--nav-h) + 12px); }  /* unde
   background: color-mix(in srgb, var(--k, var(--line)) 10%, transparent);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* A repeat is routine: it recedes, so the one-off commitments stand out. */
+.cal .ev.rep { background: none; color: var(--muted); border-left-color: color-mix(in srgb, var(--k, var(--line)) 55%, transparent); }
 .cal .ev.ext { background: none; color: var(--muted); cursor: default; }
 .cal .ev.ext b { font-weight: 600; color: var(--fg); }
 .cal .ev.overdue { color: var(--danger); }

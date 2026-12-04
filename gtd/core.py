@@ -169,6 +169,19 @@ def all_contexts():
     return g.contexts
 
 
+CONTEXT_COLORS = 6  # .c-0 … .c-5 in style.css
+
+
+@app.template_global()
+def ctx_class(names):
+    """The color class ("c-N", or "" for none) of the first of these contexts (space-separated, as a task's `contexts`)
+    in the contexts' order: a context's color is its place in that order, so the top ones never share one."""
+    if "context_places" not in g or request.method != "GET":
+        g.context_places = {x["name"].lower(): i for i, x in enumerate(all_contexts())}
+    found = [g.context_places[n.lower()] for n in (names or "").split() if n.lower() in g.context_places]
+    return f"c-{min(found) % CONTEXT_COLORS}" if found else ""
+
+
 def chosen_contexts():
     """The contexts checked, in their order; a deleted one's id means nothing."""
     ids = request.cookies.get("contexts", "").split("-")
