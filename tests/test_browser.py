@@ -132,6 +132,12 @@ def test_done_then_project_opens_the_project_to_pick_next(page, live, conn):
     assert db.get_task(conn, 2)["state"] == "done"
 
 
+def pick_next(page):
+    """File the capture line's task as an H0 next action; its fields show once its title is focused or filled."""
+    page.select_option("main form.capture select[name=project_id]", "h0")
+    page.select_option("main form.capture select[name=step]", "next")
+
+
 def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     read = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "contexts": [], "list": "", "project": "",
             "reason": ""}
@@ -235,6 +241,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     fake_ai.error, fake_ai.answer = None, read | {"title": "ring the bank", "due": "2026-10-23"}
     page.goto(live + "/next")
     title.fill("ring the bank on friday")
+    pick_next(page)
     title.press("Enter")
     page.wait_for_selector(".flashes >> text=Dated, so it's on the calendar, not Next: Fri Oct 23.")
     assert not page.locator("main li.task", has_text="ring the bank").count()
@@ -788,6 +795,9 @@ def test_add_line_step_follows_file_to(page, live, conn):
     line.locator("[name=title]").click()
     step, recur = line.locator("select[name=step]"), line.locator("[name=recur]")
     offered = lambda: step.evaluate("s => [...s.options].filter(o => !o.hidden).map(o => o.value)")
+    assert step.is_hidden()  # the inbox until picked
+    line.locator("select[name=project_id]").select_option("h0")
+    step.select_option("someday")
     assert step.input_value() == "someday" and recur.is_disabled() and line.locator(".due-word").inner_text() == "Tickler"
     line.locator("select[name=project_id]").select_option("1")  # a project: someday isn't one of its steps
     assert (step.input_value(), offered()) == ("later", ["next", "waiting", "later"])
@@ -2274,6 +2284,7 @@ def test_the_context_menu_filters_with_the_list_in_view(page, live, conn, fake_a
     page.keyboard.press("Escape")
     title = page.locator("main form.capture input[name=title]")
     title.fill("water plants")
+    pick_next(page)
     title.press("Enter")
     page.wait_for_selector("main li.task.reading >> text=water plants")  # added with the filter's @morning
     page.locator(".ctx-filter .ctx-clear").click()

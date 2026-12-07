@@ -51,9 +51,8 @@ def same_origin_only():
         abort(403)
 
 
-# The task lists: base.html puts the capture line on them, its File to and Step preset to the page's own list.
-CAPTURE_VIEWS = {"inbox": ("", None), "next_view": ("h0", "next"), "waiting": ("h0", "waiting"),
-                 "someday": ("h0", "someday")}
+# The task lists: base.html puts the capture line on them, adding to the inbox like the capture dialog.
+CAPTURE_VIEWS = ("inbox", "next_view", "waiting", "someday")
 
 # The context filter: the checkboxes on Site info (static/filter.js), kept in the `contexts` cookie as ids joined by "-".
 # It holds across pages but only thins the working lists: Next, Waiting and the Calendar. Not the Inbox,
@@ -77,7 +76,7 @@ def template_globals():
     embed = request.args.get("embed")
     return {"counts": None if embed else db.counts(conn(), today()), "today": today().isoformat(),
             "timer": timer, "stopped": None if timer or embed else stopped_timer(), "embed": embed,
-            "capture_line": CAPTURE_VIEWS.get(request.endpoint), "filtered_view": request.endpoint in FILTERED_VIEWS,
+            "capture_line": request.endpoint in CAPTURE_VIEWS, "filtered_view": request.endpoint in FILTERED_VIEWS,
             "overlays": [] if embed else opened(),
             "open_projects": db.open_projects(conn()),  # every task form's File to (the capture dialog's on every page)
             "app_url": GTD_URL or request.host_url.rstrip("/"), "ai": ai.enabled(),

@@ -166,7 +166,7 @@ def test_every_link_works(client, conn):
 
 def test_every_page_has_the_same_skeleton(client, conn):
     """One layout everywhere: header (title + actions), then the add line, then the list. The four task lists share one
-    capture line instead, the same on each but for its preset, above the header."""
+    capture line instead, the same on each, above the header."""
     seed(conn)
     pages, _ = crawl(client)
     checked = 0
@@ -178,9 +178,7 @@ def test_every_page_has_the_same_skeleton(client, conn):
         if urlsplit(url).path in ("/inbox", "/next", "/waiting", "/someday"):
             capture_line, main = main.split('<header class="page">', 1)
             assert capture_line.startswith('<form method="post" action="/capture"'), url
-            # the same on each but for its preset File to and Step (and what the Step turns off)
-            capture_lines.add(re.sub(r' (selected|hidden|disabled)\b| title="Not while \w+"', "",
-                                     capture_line.replace(">Tickler<", ">Due<")))
+            capture_lines.add(capture_line)
             main = '<header class="page">' + main
         assert main.startswith('<header class="page">'), url
         header = main[:main.index("</header>")]

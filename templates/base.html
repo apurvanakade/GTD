@@ -124,8 +124,8 @@
    the JS fetches to redraw part of the page (`fetched`): it would take them, and the JS throws the rest away. #}
 {% with flashes = [] if fetched else get_flashed_messages() %}{% if flashes %}<div class="flashes" role="status">{% for m in flashes %}<p class="flash">{{ m }}</p>{% endfor %}</div>{% endif %}{% endwith %}
 <main>
-  {#- The task lists' one add line (CAPTURE_VIEWS): its File to and Step preset to the page's own list. #}
-  {% if capture_line %}{{ add_form(url_for('capture'), 'Add a task…  ( / )', cls='capture', task=True, file_to=capture_line[0], step=capture_line[1]) }}{% endif %}
+  {#- The task lists' one add line (CAPTURE_VIEWS): to the inbox unless File to says otherwise. #}
+  {% if capture_line %}{{ add_form(url_for('capture'), 'Add a task…  ( / )', cls='capture', task=True) }}{% endif %}
   {# Every page: the heading with its few actions, then the page (add line, list). #}
   <header class="page">
     <div class="head">{% block heading %}<h1>{{ self.title() }}</h1>{% endblock %}<span class="actions">{% block actions %}{% endblock %}</span></div>

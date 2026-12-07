@@ -584,25 +584,19 @@ def test_due_date_box_has_a_calendar_picker(client, conn):
     assert 'name="due_date"' in html and 'class="pick"' in html and 'type="date" class="picker"' in html
 
 
-@pytest.mark.parametrize("page, file_to, step", [("/inbox", "", None), ("/next", "h0", "next"),
-                                                 ("/waiting", "h0", "waiting"), ("/someday", "h0", "someday")])
-def test_every_task_lists_add_line_files_to_its_own_list(client, conn, page, file_to, step):
-    """The task lists' one line has the task page's File to and Step, preset to the page's own list: what's added there
-    lands on it, and any other pick files it there instead (the inbox when blank)."""
+@pytest.mark.parametrize("page", ["/inbox", "/next", "/waiting", "/someday"])
+def test_every_task_lists_add_line_adds_to_the_inbox(client, conn, page):
+    """The task lists' one line has the task page's File to and Step, preset to the inbox on every list, so nothing is
+    filed unprocessed; only a deliberate pick files it elsewhere."""
     html = client.get(page).get_data(as_text=True)
     line = html.split('<form method="post" action="/capture" class="add capture">')[1].split("</form>")[0]
-    assert preset(line) == ({"project_id": file_to, "step": step} if step else {"project_id": file_to})
+    assert preset(line) == {"project_id": ""}
     assert 'value="reference"' not in line  # Reference has its own add line
     r = client.post("/capture", data={"title": "here", **preset(line)}, headers={"Referer": f"http://localhost{page}"})
     assert r.headers["Location"] == f"http://localhost{page}"  # stays where it was added
-    shown = client.get(page).get_data(as_text=True)
-    assert ">here<" in shown and "Added to" not in shown  # on this list, so nothing to say
-    t = conn.execute("SELECT * FROM tasks WHERE title = 'here'").fetchone()
-    assert (t["step"], t["ground"], t["project_id"]) == (step, int(bool(step)), None)
-    client.post("/capture", data={"title": "loose", "project_id": ""}, headers={"Referer": f"http://localhost{page}"})
-    assert db.inbox_tasks(conn)[0]["title"] == "loose"
+    assert db.inbox_tasks(conn)[0]["title"] == "here"
     # Out of sight on the other lists, so they say where it went; the Inbox shows it.
-    assert ("Added to the inbox: loose" in client.get(page).get_data(as_text=True)) == (page != "/inbox")
+    assert ("Added to the inbox: here" in client.get(page).get_data(as_text=True)) == (page != "/inbox")
 
 
 def test_done_page_lists_finished_tasks_and_projects(client, conn):
@@ -831,14 +825,14 @@ TASK_FIELDS = {"title", "notes", "project_id", "new_project", "step", "due_date"
 
 
 @pytest.mark.parametrize("page, forms, file_to, step", [
-    ("/inbox", 2, "", None), ("/next", 2, "h0", "next"), ("/waiting", 2, "h0", "waiting"),
-    ("/someday", 2, "h0", "someday"), ("/projects", 1, "", None), ("/capture", 1, "", None),
+    ("/inbox", 2, "", None), ("/next", 2, "", None), ("/waiting", 2, "", None),
+    ("/someday", 2, "", None), ("/projects", 1, "", None), ("/capture", 1, "", None),
     ("/calendar", 3, "h0", "next"), ("/projects/1?embed=overlay", 1, "1", "later"),
 ])
 def test_every_task_add_form_has_every_field(client, conn, page, forms, file_to, step):
     """Every line and dialog adding a task (the capture line, its dialog, the popup, a project's, the calendar's
-    line and day) offers the task page's fields, File to and Step too, preset to the page's own place (the capture
-    dialog and popup: the inbox); all post to /capture, which files it there."""
+    line and day) offers the task page's fields, File to and Step too, preset to the inbox, or on a project page and the
+    calendar to the page's own place; all post to /capture, which files it there."""
     pid = db.add_project(conn, "Kitchen")
     db.add_task(conn, "seen", contexts=["home"])
     html = client.get(page).get_data(as_text=True)
