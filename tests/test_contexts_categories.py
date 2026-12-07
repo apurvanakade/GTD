@@ -119,7 +119,7 @@ def test_a_task_added_on_a_filtered_list_stays_in_view(client, conn):
     pid = db.add_project(conn, "P")
     client.post("/capture", data={"project_id": str(pid), "title": "h"}, headers=on("/next"))  # a later step: not on Next
     assert all(names(conn, t) == [] for t in "fgh")
-    # Next's and Waiting's own line (preset to their list) keep what they add in view
+    # Filed onto Next or Waiting from that list's own line, it stays in view
     for page, step, title in (("/next", "next", "i"), ("/waiting", "waiting", "j")):
         client.post("/capture", data={"project_id": "h0", "step": step, "title": title}, headers=on(page))
         assert names(conn, title) == ["home"]
