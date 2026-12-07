@@ -148,7 +148,7 @@
 {%- endmacro %}
 
 {# Every line and dialog adding a task: the task page's fields, all shown, none hidden: notes, then File to and Step
-   (filing_fields(), preset to `file_to` and `step`, the page's own list), then Due, Repeats and Remind (each
+   (filing_fields(), preset to `file_to` and `step`, blank: the inbox), then Due, Repeats and Remind (each
    previewed as typed, static/fields.js), contexts and the title marks' hint. `where` (Horizons' kind) goes before
    File to. A someday or waiting step leaves Repeats off, and a someday's date is its tickler, as on the task page. #}
 {% macro task_fields(where='', due='', due_required=False, file_to='', step=none, keep=none) %}
