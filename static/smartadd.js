@@ -12,14 +12,21 @@ import {bandsOf, keepSuggested, recount, showSuggested} from './lists.js';
 // redrawn from the fresh page instead (the table itself stays, and with it the listeners calendar.js binds to it),
 // since the task may have moved to another day; the grid is the calendar's own view of it, so no "Read: …" toast.
 // A row redrawn while it waits (another task's redraw, the context filter's) is marked again (markReading()).
+// Read one at a time (queue), so a mind sweep of many lines holds one of the server's threads, not all of them; the
+// popup's all at once (`now`), each sent before the window closes.
 const reading = new Set();  // the ids of the tasks being read
 const readRows = id => document.querySelectorAll(`li.task[data-id="${id}"], table.cal a.ev[data-id="${id}"]`);
 export const markReading = () => reading.forEach(id => readRows(id).forEach(el => el.classList.add('reading')));
-async function readTask(id) {
-  const grid = document.querySelector('table.cal > tbody[data-filtered]');
-  const rows = () => readRows(id);
+let queue = Promise.resolve();
+function readTask(id, now = false) {
   reading.add(id);
   markReading();
+  if (now) readOne(id);
+  else queue = queue.then(() => readOne(id));
+}
+async function readOne(id) {
+  const grid = document.querySelector('table.cal > tbody[data-filtered]');
+  const rows = () => readRows(id);
   let read = null;
   try {
     read = await (await asking(postFetch(`/tasks/${id}/read`, undefined, {keepalive: true}))).json();
@@ -50,7 +57,7 @@ async function readTask(id) {
   const say = [...(told ? [read.said] : []), ...(read?.flashes || [])];
   if (say.length) (top.toast || toast)(say);  // in a frame, on the page around it, so a reload of the frame keeps it
 }
-(document.body.dataset.read || '').split(' ').filter(Boolean).forEach(readTask);
+(document.body.dataset.read || '').split(' ').filter(Boolean).forEach(id => readTask(id));
 document.querySelector('.capture-dialog form')?.addEventListener('submit', async e => {
   if (e.submitter?.formMethod === 'dialog') return;  // Cancel
   e.preventDefault();
@@ -59,9 +66,9 @@ document.querySelector('.capture-dialog form')?.addEventListener('submit', async
     const r = await postFetch(f.action, new URLSearchParams(new FormData(f)));
     f.reset();
     f.closest('dialog').close();
-    const {flashes, read} = await r.json();
+    const {flashes, reads} = await r.json();
     toast(flashes);
-    if (read) readTask(read);
+    reads.forEach(id => readTask(id));
   } catch { return location.reload(); }
   refreshNav();
 });
@@ -81,9 +88,9 @@ document.querySelector('.capture-dialog form')?.addEventListener('submit', async
     e.preventDefault();
     try {
       const r = await postFetch(f.action, new URLSearchParams(new FormData(f)));
-      const {flashes, warned, read} = await r.json();
+      const {flashes, warned, reads} = await r.json();
       toast(flashes);
-      if (read) readTask(read);  // set even once the window has closed (keepalive)
+      reads.forEach(id => readTask(id, true));  // set even once the window has closed (keepalive)
       if (!warned) window.close();  // else it stays, or the warning would go with it
     } catch { return location.reload(); }
     f.reset();

@@ -146,7 +146,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     answer, ask = threading.Event(), fake_ai.create
     fake_ai.create = lambda **kw: answer.wait(20) and ask(**kw)  # Claude takes its time
     page.goto(live + "/inbox")
-    title = page.locator("main form.capture input[name=title]")
+    title = page.locator("main form.capture [name=title]")
     title.fill("pay rent on the 1st every month")
     title.press("Enter")
     row = page.locator("main li.task", has_text="pay rent")
@@ -249,7 +249,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     fake_ai.answer = read | {"title": "ring Sam", "due": "2026-10-23", "list": "waiting"}
     page.goto(live + "/projects")
     page.click(".add-inbox")
-    page.fill(".capture-dialog input[name=title]", "waiting for Sam to ring by friday")
+    page.fill(".capture-dialog [name=title]", "waiting for Sam to ring by friday")
     page.keyboard.press("Enter")
     page.locator(".flashes a", has_text="Waiting?").wait_for()  # read: "Read: ring Sam · due Fri Oct 23 · → Waiting?"
     assert db.inbox_tasks(conn)[0]["title"] == "ring Sam"
@@ -264,7 +264,7 @@ def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
     fake_ai.answer = {"title": "dentist", "category": "", "due": "2026-10-23", "recur": "", "remind": "", "contexts": [],
                       "list": "", "project": "", "reason": ""}
     page.goto(live + "/calendar?m=2026-10")
-    title = page.locator("main form.add input[name=title]")
+    title = page.locator("main form.add [name=title]")
     title.fill("dentist friday")
     title.press("Enter")
     page.wait_for_selector("td[data-date='2026-10-23'] a.ev >> text=dentist")
@@ -280,7 +280,7 @@ def test_plus_inbox_dialog_captures(page, live, conn):
     page.goto(live + "/projects")
     page.click(".add-inbox")
     assert page.locator(".capture-dialog").evaluate("d => d.open")
-    page.fill(".capture-dialog input[name=title]", "from the dialog")
+    page.fill(".capture-dialog [name=title]", "from the dialog")
     page.evaluate("window.mark = 1")
     page.keyboard.press("Enter")  # added in the background: the page stays
     page.wait_for_selector(".flashes >> text=Added to the inbox: from the dialog")
@@ -289,31 +289,45 @@ def test_plus_inbox_dialog_captures(page, live, conn):
     page.wait_for_selector(".flashes", state="detached")
     assert not page.locator(".capture-dialog").evaluate("d => d.open") and page.evaluate("window.mark") == 1
     assert any(t["title"] == "from the dialog" for t in db.inbox_tasks(conn))
+    # Shift+Enter starts another line, and the box grows with it: a task a line.
+    page.click(".add-inbox")
+    title = page.locator(".capture-dialog [name=title]")
+    title.fill("first of two")
+    one = title.bounding_box()["height"]
+    title.press("Shift+Enter")
+    title.press_sequentially("second of two")
+    assert title.input_value() == "first of two\nsecond of two" and title.bounding_box()["height"] > one
+    title.press("Enter")
+    page.wait_for_selector(".flash:text-is(\"Added to the inbox: first of two; second of two\")")
+    assert [t["title"] for t in db.inbox_tasks(conn)][:2] == ["first of two", "second of two"]
+    page.click(".add-inbox")
+    assert title.bounding_box()["height"] == one  # emptied, it's one line again
+    page.keyboard.press("Escape")
     # A project it makes joins every project list on the page, the dialog's own File to too.
     page.click(".add-inbox")
-    page.fill(".capture-dialog input[name=title]", "clear the loft")
+    page.fill(".capture-dialog [name=title]", "clear the loft")
     page.select_option(".capture-dialog select[name=project_id]", "__new__")
     page.fill(".capture-dialog input[name=new_project]", "Loft")
-    page.locator(".capture-dialog input[name=title]").press("Enter")
+    page.locator(".capture-dialog [name=title]").press("Enter")
     page.wait_for_selector(".flashes >> text=clear the loft")
     page.wait_for_selector(".capture-dialog select[name=project_id] option:text-is('Loft')", state="attached")
     page.wait_for_selector(".drop-panel .target:has-text('Loft')", state="attached")
     page.click(".add-inbox")
-    page.fill(".capture-dialog input[name=title]", "meta enter in the dialog")
+    page.fill(".capture-dialog [name=title]", "meta enter in the dialog")
     page.locator(".capture-dialog .md-editor").click()
     page.keyboard.press("ControlOrMeta+Enter")  # in the notes it makes a list item instead
     assert page.locator(".capture-dialog textarea[name=notes]").input_value() == "- "
     page.keyboard.press("ControlOrMeta+z")
-    page.locator(".capture-dialog input[name=title]").press("ControlOrMeta+Enter")
+    page.locator(".capture-dialog [name=title]").press("ControlOrMeta+Enter")
     page.wait_for_selector(".flashes >> text=Added to the inbox: meta enter in the dialog")
     # Added with notes, the next task's notes start empty, and ⌘Z can't bring the last one's back.
     page.click(".add-inbox")
-    page.fill(".capture-dialog input[name=title]", "with notes")
+    page.fill(".capture-dialog [name=title]", "with notes")
     page.locator(".capture-dialog .md-editor").click()
     page.keyboard.type("first")
     page.wait_for_timeout(1100)  # a pause: two undo steps
     page.keyboard.type(" notes")
-    page.locator(".capture-dialog input[name=title]").press("ControlOrMeta+Enter")
+    page.locator(".capture-dialog [name=title]").press("ControlOrMeta+Enter")
     page.wait_for_selector(".flashes >> text=Added to the inbox: with notes")
     page.click(".add-inbox")
     notes = page.locator(".capture-dialog .md-editor")
@@ -355,9 +369,9 @@ def test_plus_inbox_dialog_captures(page, live, conn):
         page.evaluate(code)
     popup = info.value
     assert popup.is_checked("input[name=link]") and popup.locator(".md-editor").count() == 1
-    assert popup.get_attribute("input[name=title]", "placeholder") == "Someday / maybe"
+    assert popup.get_attribute("[name=title]", "placeholder") == "Someday / maybe"
     with popup.expect_event("close"):  # listening first: it can close before a later wait starts
-        popup.press("input[name=title]", "Enter")
+        popup.press("[name=title]", "Enter")
     t = db.inbox_tasks(conn)[0]
     assert (t["title"], t["notes"]) == ("Someday / maybe", f"[Someday / maybe]({live}/someday)")
 
@@ -369,11 +383,11 @@ def test_the_bookmarklet_popup_stays_open_to_show_a_warning(page, live, conn):
     popup.wait_for_load_state()
     assert popup_opened
     assert popup.evaluate("document.activeElement.name") == "title"  # it opens in its title
-    popup.fill("input[name=title]", "read it !sometime next spring")
-    popup.press("input[name=title]", "Enter")
+    popup.fill("[name=title]", "read it !sometime next spring")
+    popup.press("[name=title]", "Enter")
     popup.locator(".flash", has_text="understand reminder").wait_for()
     assert not popup.is_closed()
-    assert popup.input_value("input[name=title]") == ""  # it was added: Enter again wouldn't add it twice
+    assert popup.input_value("[name=title]") == ""  # it was added: Enter again wouldn't add it twice
     assert db.inbox_tasks(conn)[0]["title"] == "read it !sometime next spring"
     popup.close()
 
@@ -976,8 +990,8 @@ def test_title_and_notes_save_themselves(page, live, conn):
     page.locator(".md-editor").click()
     page.keyboard.press("ControlOrMeta+End")
     page.keyboard.type("def")
-    page.locator("form[data-autosave] input[name=title]").fill("Autosaved")
-    page.locator("form[data-autosave] input[name=title]").blur()  # leaving a field saves at once, no 2 s wait
+    page.locator("form[data-autosave] [name=title]").fill("Autosaved")
+    page.locator("form[data-autosave] [name=title]").blur()  # leaving a field saves at once, no 2 s wait
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saved'")
     r = db.get_reference(conn, pid)
     assert (r["title"], r["notes"]) == ("Autosaved", "abcdef")
@@ -989,7 +1003,7 @@ def test_title_and_notes_save_themselves(page, live, conn):
     page.locator(".md-editor").click()
     page.keyboard.press("ControlOrMeta+End")
     page.keyboard.type("g")
-    page.locator("form[data-autosave] input[name=title]").focus()  # a save, held on its way
+    page.locator("form[data-autosave] [name=title]").focus()  # a save, held on its way
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saving…'")
     page.locator(".md-editor").click()
     page.keyboard.press("ControlOrMeta+End")
@@ -1010,7 +1024,7 @@ def test_title_and_notes_save_themselves(page, live, conn):
     page.locator(".md-editor").click()
     page.keyboard.press("ControlOrMeta+End")
     page.keyboard.type("x")
-    page.locator("form[data-autosave] input[name=title]").focus()
+    page.locator("form[data-autosave] [name=title]").focus()
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saving…'")
     page.locator(".md-editor").click()
     page.keyboard.press("ControlOrMeta+End")
@@ -1042,15 +1056,15 @@ def test_autosave_conflict_keep_mine_and_merge(page, live, conn):
     page.locator(".md-editor").click()
     page.keyboard.press("ControlOrMeta+End")
     page.keyboard.type(" mine")
-    page.locator("form[data-autosave] input[name=title]").focus()
+    page.locator("form[data-autosave] [name=title]").focus()
     page.get_by_role("button", name="merge").click()
     assert page.locator(".md-editor").text_content() == \
         "one\n<<<<<<< mine\ntwo mine\n=======\nTHEIRS\n>>>>>>> theirs"
-    page.locator("form[data-autosave] input[name=title]").focus()  # the merge saves like any edit
+    page.locator("form[data-autosave] [name=title]").focus()  # the merge saves like any edit
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saved'")
     assert "<<<<<<< mine" in db.get_reference(conn, pid)["notes"]
     db.update_reference(conn, pid, title="Theirs")
-    page.locator("form[data-autosave] input[name=title]").fill("Mine")
+    page.locator("form[data-autosave] [name=title]").fill("Mine")
     page.locator(".md-editor").focus()
     page.get_by_role("button", name="keep mine").click()
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saved'")
@@ -1713,13 +1727,13 @@ def test_horizons_walk_and_link_in_place(page, live, conn):
     assert page.url.endswith("?level=projects")
     page.goto(live + "/horizons?level=goal")
     line = page.locator(".tree > li", has=page.locator(".head", has_text="Ship the kitchen")).locator("form.add")
-    line.locator("input[name=title]").fill("Order cabinets")
+    line.locator("[name=title]").fill("Order cabinets")
     line.locator("select[name=kind]").select_option("project")
-    line.locator("input[name=title]").press("Enter")
+    line.locator("[name=title]").press("Enter")
     sync_api.expect(page.locator(".tree .kids").get_by_role("link", name="⚠ Order cabinets")).to_be_visible()
     assert page.url.endswith("?level=goal")
     # Its task fields show only while it makes an action.
-    line.locator("input[name=title]").fill("Measure")
+    line.locator("[name=title]").fill("Measure")
     sync_api.expect(line.locator("select[name=kind]")).to_be_visible()
     sync_api.expect(line.locator("input[name=recur]")).to_be_hidden()
     line.locator("select[name=kind]").select_option("action")
@@ -1900,8 +1914,8 @@ def test_a_button_saves_typed_notes_before_it_submits(page, live, conn):
 def test_enter_in_the_title_saves_without_reloading(page, live, conn):
     page.goto(live + "/reference/1?embed=overlay")
     page.evaluate("window.stayed = true")
-    page.locator("form[data-autosave] input[name=title]").fill("Plumber Sam")
-    page.locator("form[data-autosave] input[name=title]").press("Enter")
+    page.locator("form[data-autosave] [name=title]").fill("Plumber Sam")
+    page.locator("form[data-autosave] [name=title]").press("Enter")
     page.wait_for_function("document.querySelector('.autosave').textContent === 'Saved'")
     assert page.evaluate("window.stayed") and db.get_reference(conn, 1)["title"] == "Plumber Sam"
 
@@ -2144,7 +2158,7 @@ def test_overlay_arrows_walk_the_list_it_was_opened_from(page, live, conn):
     page.goto(live + "/inbox")
     dialog, frame = page.locator("dialog.overlay"), page.frame_locator("dialog.overlay iframe")
     prev, nxt = dialog.get_by_role("button", name="Previous"), dialog.get_by_role("button", name="Next")
-    title = frame.locator("main input[name=title]")
+    title = frame.locator("main [name=title]")
     row(page, "legacy orphan").locator(".title").click()  # an Inbox row opens its task page
     expect(title).to_have_value("legacy orphan")
     frame.locator("main select[name=project_id]").select_option("1")  # filed by hand: the frame reloads, a project's step
@@ -2282,7 +2296,7 @@ def test_the_context_menu_filters_with_the_list_in_view(page, live, conn, fake_a
     pick("morning").click()
     row(page, "Home: sort mail").wait_for(state="detached")
     page.keyboard.press("Escape")
-    title = page.locator("main form.capture input[name=title]")
+    title = page.locator("main form.capture [name=title]")
     title.fill("water plants")
     pick_next(page)
     title.press("Enter")
@@ -2404,7 +2418,7 @@ def test_site_info_renames_deletes_and_reorders_contexts(page, live, conn):
 
 def test_at_offers_contexts_and_the_task_page_picks_them(page, live, conn):
     page.goto(live + "/inbox")
-    title = page.locator("main form.capture input[name=title]")
+    title = page.locator("main form.capture [name=title]")
     title.click()
     title.type("ring vet @mo")
     offer = page.locator(".ctx-suggest:not([hidden]) a")
@@ -2416,7 +2430,7 @@ def test_at_offers_contexts_and_the_task_page_picks_them(page, live, conn):
         title.press("Enter")
     t = next(t for t in db.inbox_tasks(conn) if t["title"] == "ring vet")
     assert t["contexts"] == "morning"
-    title = page.locator("main form.capture input[name=title]")
+    title = page.locator("main form.capture [name=title]")
     title.type("x @new")  # nothing to offer: Enter adds it
     assert offer.count() == 0
     title.fill("y @errands")
@@ -2427,7 +2441,7 @@ def test_at_offers_contexts_and_the_task_page_picks_them(page, live, conn):
     page.keyboard.press("/")
     page.keyboard.type("buy @")  # the dialog opens in its title
     sync_api.expect(offer).to_have_count(3)
-    box = page.locator(".capture-dialog input[name=title]").bounding_box()
+    box = page.locator(".capture-dialog [name=title]").bounding_box()
     at = page.locator(".ctx-suggest").bounding_box()
     assert abs(at["y"] - (box["y"] + box["height"])) < 8 and abs(at["x"] - box["x"]) < 1
     page.keyboard.press("Escape")
@@ -2451,7 +2465,7 @@ def test_a_context_typed_on_a_tasks_own_title(page, live, conn):
     """Typed on an existing task's title, a @mark comes off when the title is left, not on autosave's pause."""
     tid = db.add_task(conn, "Journal")
     page.goto(live + f"/tasks/{tid}?embed=overlay")
-    title = page.locator("input[name=title]")
+    title = page.locator("[name=title]")
     title.click()
     title.press("End")
     offer = page.locator(".ctx-suggest:not([hidden]) a")
@@ -2474,7 +2488,7 @@ def test_a_context_typed_on_a_tasks_own_title(page, live, conn):
         title.press("Enter")
     page.wait_for_load_state()
     assert sorted(db.get_task(conn, tid)["contexts"].split()) == ["deep", "morning", "quiet"]
-    assert page.locator("input[name=title]").input_value() == "Journal"
+    assert page.locator("[name=title]").input_value() == "Journal"
     page.wait_for_timeout(300)
     assert db.get_task(conn, tid)["title"] == "Journal"
 
@@ -2547,7 +2561,7 @@ def test_the_category_box_offers_categories(page, live, conn):
     sync_api.expect(offer).to_have_text(["Discrete Math", "Home"])
     cat.press("Enter")  # takes the first, adds nothing
     assert cat.input_value() == "Discrete Math" and offer.count() == 0
-    title = page.locator("main form.capture input[name=title]")
+    title = page.locator("main form.capture [name=title]")
     assert title.evaluate("el => el === document.activeElement")
     title.type("grade hw")
     with page.expect_navigation():
@@ -2618,10 +2632,10 @@ def test_titles_read_on_a_phone(browser, live, conn):
         assert big.evaluate("e => e.getBoundingClientRect().width") >= 250, path
     # The add line in use: its title and category are framed boxes of their own, wherever they wrap to.
     pg.goto(live + "/inbox")
-    pg.focus("main > form.capture input[name=title]")
+    pg.focus("main > form.capture [name=title]")
     pg.keyboard.type("Buy milk")
-    pg.locator("main > form.capture input[name=title]").blur()
-    borders = pg.eval_on_selector_all("main > form.capture :is(input.category, input[name=title])",
+    pg.locator("main > form.capture [name=title]").blur()
+    borders = pg.eval_on_selector_all("main > form.capture :is(input.category, [name=title])",
                                       "els => els.map(e => getComputedStyle(e).borderTopColor)")
     assert len(borders) == 2 and "rgba(0, 0, 0, 0)" not in borders, borders
     pg.close()

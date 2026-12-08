@@ -271,6 +271,10 @@
 {# The marks an add line's title can end with (split_title() in gtd/forms.py); shown under task add lines and in capture. #}
 {% macro title_marks() %}<p class="hint marks">^fri due · *weekly repeat · !3pm remind · @home context · Math: first, category</p>{% endmacro %}
 
+{# A task add form's title: a task a line (a mind sweep typed or pasted one below the other). Enter adds, Shift+Enter
+   starts another line; it grows with its lines (static/fields.js). #}
+{% macro title_box(placeholder, autofocus=False) %}<textarea name="title" rows="1" placeholder="{{ placeholder }}" autocomplete="off" required{{ ' autofocus' if autofocus }}></textarea>{% endmacro %}
+
 {# Every page's add line: a title box, then the call block's fields. task=True: a task's, every field shown
    (task_fields(), the call block's first, then `due`, `due_required`, `file_to`, `step`, `keep`: a closed project
    page's own project, which no list offers). #}
@@ -279,7 +283,7 @@
 <form method="post" action="{{ action }}" class="add{{ ' ' ~ cls if cls }}"{% if id %} id="{{ id }}"{% endif %}>
   <span class="plus" aria-hidden="true">+</span>
   {% if task %}{{ category_input() }}{% endif %}
-  <input name="title" placeholder="{{ placeholder }}" autocomplete="off" required{% if list %} list="{{ list }}"{% endif %}>
+  {% if task %}{{ title_box(placeholder) }}{% else %}<input name="title" placeholder="{{ placeholder }}" autocomplete="off" required{% if list %} list="{{ list }}"{% endif %}>{% endif %}
   {% if task %}{{ task_fields(more, due, due_required, file_to, step, keep) }}{% elif more|trim %}<div class="add-more">{{ more }}</div>{% else %}{{ more }}{% endif %}
   {#- Last in tab order, after every field; CSS shows it beside the title. -#}
   <button class="primary" title="{{ label }} (Enter, ⌘Enter)" aria-label="{{ label }}">{{ button }}</button>

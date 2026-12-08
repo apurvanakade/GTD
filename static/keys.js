@@ -24,11 +24,11 @@ document.addEventListener('keydown', e => {
 // Capture goes to the Inbox page's own box, or elsewhere (or over an overlay) to the dialog. The dialog adds in the
 // background, so whatever is open under it stays as it was.
 export function capture() {
-  const inline = !document.querySelector('dialog[open]') && document.querySelector('main .capture input[name=title]');
+  const inline = !document.querySelector('dialog[open]') && document.querySelector('main .capture [name=title]');
   if (inline) return inline.select();
   const dialog = document.querySelector('.capture-dialog');
   if (!dialog.open) dialog.showModal();
-  dialog.querySelector('input[name=title]').select();  // the title first: Shift+Tab goes back to the category box
+  dialog.querySelector('[name=title]').select();  // the title first: Shift+Tab goes back to the category box
 }
 document.querySelector('.add-inbox')?.addEventListener('click', capture);
 window.capture = capture;  // top.capture(): ⌘/ in a frame captures on the page around it

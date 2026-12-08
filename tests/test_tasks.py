@@ -347,6 +347,23 @@ def test_capture_on_inbox_has_no_flash_and_blank_is_ignored(client, conn):
     assert b"Added to" not in r.data
 
 
+def test_capture_adds_a_task_a_line(client, conn):
+    """A title of several lines (a mind sweep) adds a task a line, in the order typed, each with its own marks and the
+    form's boxes, blank lines skipped, in one flash. One "＋ New project…" takes them all; a box's warning shows once."""
+    r = client.post("/capture", data={"title": "milk\r\n\n  eggs ^fri \nbread @shop\n"},
+                    headers={"Referer": "http://localhost/projects"}, follow_redirects=True)
+    assert [(t["title"], t["due_date"], t["contexts"]) for t in db.inbox_tasks(conn)] == [
+        ("milk", None, None), ("eggs", "2026-10-23", None), ("bread", None, "shop")]
+    assert "Added to the inbox: milk; eggs · due 2026-10-23; bread · @shop" in r.get_data(as_text=True)
+    client.post("/capture", data={"title": "sweep\nsort", "project_id": "__new__", "new_project": "Loft"})
+    loft = [p for p in db.open_projects(conn) if p["title"] == "Loft"]
+    assert len(loft) == 1 and [t["title"] for t in db.open_steps(conn)[loft[0]["id"]]] == ["sweep", "sort"]
+    r = client.post("/capture", data={"title": "ask Al\nask Bo", "project_id": "h0", "step": "waiting",
+                                      "recur": "weekly"}, headers={"Referer": "http://localhost/projects"},
+                    follow_redirects=True)
+    assert r.get_data(as_text=True).count("“weekly” dropped") == 1
+
+
 def test_bookmarklet_captures_a_page(client, conn):
     """The bookmarklet (in the ? overlay) opens /capture in a popup; "Bookmark link" files the page as a link in the notes."""
     assert b"javascript:" in client.get("/next").data

@@ -271,6 +271,10 @@ def test_horizons_add_under_a_goal_or_area(client, conn):
     add(goal, kind="action", title="Buy paint", category="Decor", notes="white", due_date="2027-01-05", context="home")
     t = db.get_task(conn, next(t["id"] for t in db.horizon_tree(conn)["tasks"] if t["title"] == "Decor: Buy paint"))
     assert (t["category"], t["notes"], t["due_date"], t["contexts"]) == ("Decor", "white", "2027-01-05", "home")
+    # Several lines: one each, in the order typed.
+    add(goal, kind="action", title="Prime\nPaint")
+    under = [t["title"] for t in db.horizon_tree(conn)["tasks"] if t["horizon_id"] == goal]
+    assert under.index("Prime") < under.index("Paint")
     add(home, kind="goal", title="Garden in bloom")
     g = next(g for g in db.horizons(conn)["goal"] if g["title"] == "Garden in bloom")
     assert g["area_id"] == home
