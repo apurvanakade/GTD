@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,7 +11,7 @@ import ai
 import db
 import gtd.smart_add
 from app import app
-from conftest import FETCH, TODAY, local, seed
+from conftest import FETCH, TODAY, local, said as says, seed, use
 
 
 READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "contexts": [], "list": "", "project": "",
@@ -36,13 +37,14 @@ def read(client, id):
 
 
 def test_without_a_key_nothing_is_read_and_nothing_asks(client, conn):
-    """Smart add and the review summary are both off: the app works as without them."""
+    """Smart add, the review summary and the chat are all off: the app works as without them."""
     seed(conn)
     id, asked = added(client, conn, "pay rent on the first of every month")
     assert asked is None and read(client, id) == NOTHING
     client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
     html = client.get("/inbox").get_data(as_text=True)
-    assert "data-read" not in html
+    assert "data-read" not in html and "chat-bubble" not in html
+    assert client.post("/chat", data={"text": "add milk"}).status_code == 400
     assert "review-summary" not in client.get("/review").get_data(as_text=True)
     assert client.post("/review/summary").status_code == 204
 
@@ -343,4 +345,92 @@ def test_the_summary_is_written_through_a_temp_file_of_its_own(client, conn, fak
     assert client.post("/review/summary").status_code == 200
     assert json.loads((tmp_path / "review-summary.json").read_text())["headline"] == "A week."
     assert sorted(p.name for p in tmp_path.iterdir() if "summary" in p.name) == ["review-summary.json", "review-summary.json.tmp"]
+
+
+def chat(client, text, **form):
+    """One chat turn: its events, as the stream gives them."""
+    r = client.post("/chat", data={"text": text, **form})
+    assert r.status_code == 200 and r.mimetype == "application/x-ndjson"
+    return [json.loads(line) for line in r.get_data(as_text=True).splitlines()]
+
+
+def told(call):
+    """The tool results the last message of a call to Claude carries: {tool_use_id: (content, is_error)}."""
+    return {b["tool_use_id"]: (b["content"], b.get("is_error", False)) for b in call["messages"][-1]["content"]}
+
+
+def test_chat(client, conn, fake_ai, tmp_path):
+    """The chat bubble: Claude reads with SQL and changes the data through db's functions, so the app's rules hold;
+    the conversation goes on across turns until New chat or until it's stale."""
+    seed(conn)
+    assert 'class="chat-bubble' in client.get("/inbox").get_data(as_text=True)
+    garden = conn.execute("SELECT max(id) FROM projects").fetchone()[0] + 1
+    fake_ai.reply(use("query", sql="SELECT id, title FROM projects WHERE title = 'Kitchen'"))
+    fake_ai.reply(use("add_task", "a", title="buy grout", where="project", project_id=1, due="friday", contexts=["shop"]),
+                  use("set_task_state", "b", id=5, action="complete"),  # vacuum, weekly
+                  use("add_project", "c", title="Garden", outcome="Lawn reseeded"))
+    fake_ai.reply(says("All three done."))
+    asked = "add buy grout to the kitchen for friday @shop, tick off vacuum, new project Garden"
+    events = chat(client, asked, page="/next", open="/tasks/2")
+    grout = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "buy grout")
+    assert events == [
+        {"type": "change", "text": "Added “buy grout” to Kitchen", "href": f"/tasks/{grout}"},
+        {"type": "change", "text": "Done “vacuum”", "href": "/tasks/5"},
+        {"type": "change", "text": "Added project “Garden”", "href": f"/projects/{garden}"},
+        {"type": "text", "text": "All three done."},
+        {"type": "done", "changed": True}]
+    t = db.get_task(conn, grout)
+    assert (t["step"], t["due_date"], t["contexts"]) == ("later", "2026-10-23", "shop")  # a new step is later: next is a choice
+    assert db.get_task(conn, 5)["state"] == "done"
+    assert [x["due_date"] for x in db.open_tasks(conn) if x["title"] == "vacuum"] == ["2026-10-29"]  # its next instance
+    assert db.get_project(conn, garden)["outcome"] == "Lawn reseeded"
+    first = fake_ai.calls[0]
+    assert first["model"] == ai.CHAT_MODEL == "claude-haiku-5-5" and fake_ai.options == {"timeout": ai.CHAT_TIMEOUT}
+    [message] = first["messages"]
+    assert re.fullmatch(r"\[Thu 2026-10-22 \d\d:\d\d; page /next; open /tasks/2\]\n" + asked, message["content"])
+    assert "CREATE TABLE IF NOT EXISTS tasks" in first["system"][0]["text"] and first["cache_control"] == {"type": "ephemeral"}
+    assert {x["name"] for x in first["tools"]} >= {"query", "add_task", "update_task", "set_task_state"}
+    assert told(fake_ai.calls[1]) == {"t1": ('[{"id": 1, "title": "Kitchen"}]', False)}
+    assert set(told(fake_ai.calls[2])) == {"a", "b", "c"}  # every result of one response in one message
+
+    # The next turn goes on from the last. Reading never writes; a waiting task doesn't repeat; a bad date is Claude's to fix.
+    fake_ai.reply(use("query", sql="UPDATE tasks SET title = 'x'"), use("query", "t2", sql=f"ATTACH '{tmp_path}/x.db' AS x"))
+    fake_ai.reply(use("update_task", id=grout, where="waiting", recur="weekly"),
+                  use("update_task", "t2", id=grout, due="someday soon"), use("update_task", "t3", id=999, title="x"))
+    fake_ai.reply(says("I couldn't."))
+    assert chat(client, "now make it weekly") == [{"type": "text", "text": "I couldn't."}, {"type": "done", "changed": False}]
+    assert len(fake_ai.calls[3]["messages"]) == 7  # turn one's six, and this one
+    errors = told(fake_ai.calls[4])
+    assert all(bad for _, bad in errors.values()) and "not authorized" in errors["t1"][0] and "not authorized" in errors["t2"][0]
+    assert told(fake_ai.calls[5]) == {"t1": ("A waiting or someday task doesn't repeat.", True),
+                                      "t2": ("Unreadable date 'someday soon'.", True), "t3": ("No task 999.", True)}
+    assert "x" not in {t["title"] for t in db.open_tasks(conn)} and db.get_task(conn, grout)["step"] == "later"
+    assert not (tmp_path / "x.db").exists()
+
+    # Filing: to H0 waiting keeps its date; back to the inbox drops all but title, category and notes; to Reference.
+    fake_ai.reply(use("update_task", id=grout, where="waiting"))
+    fake_ai.reply(says(""))
+    chat(client, "I'm waiting on it")
+    t = db.get_task(conn, grout)
+    assert (t["project_id"], t["ground"], t["step"], t["due_date"]) == (None, 1, "waiting", "2026-10-23")
+    fake_ai.reply(use("update_task", id=grout, where="inbox", category="Home"), use("update_task", "t2", id=1, where="reference"))
+    fake_ai.reply(says(""))
+    events = chat(client, "back to the inbox, and the inbox item is reference")
+    t = db.get_task(conn, grout)
+    assert (t["inbox"], t["due_date"], t["contexts"], t["label"]) == (1, None, None, "Home: buy grout")
+    assert db.get_task(conn, 1) is None and events[1]["text"] == "Filed “inbox item” to Reference"
+
+    # A failed call: nothing of the turn is kept, so the conversation stays valid.
+    kept = json.loads((tmp_path / "chat.json").read_text())["messages"]
+    fake_ai.error = TimeoutError("slow")
+    assert chat(client, "hello")[0] == {"type": "error", "text": "Claude couldn't be reached. Nothing more was changed."}
+    assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
+    fake_ai.error = None
+
+    # Untouched for over an hour: a new conversation.
+    (tmp_path / "chat.json").write_text(json.dumps({"messages": kept, "used": time.time() - 7200}))
+    fake_ai.reply(says("Hi."))
+    assert chat(client, "hello")[0] == {"type": "fresh"} and len(fake_ai.calls[-1]["messages"]) == 1
+    # New chat forgets it.
+    assert client.post("/chat/new").status_code == 204 and not (tmp_path / "chat.json").exists()
 

@@ -911,6 +911,28 @@ a.who:hover { color: var(--fg); }
 .visions .md-editor > .p:last-of-type { margin-bottom: 0; }
 .visions .task { align-items: baseline; padding-bottom: 1.4em; }
 
+/* The chat (static/chat.js): ✻ at the window's bottom right, above the timer's pill when there is one; the window a
+   manual popover in that corner, so it stays above an overlay. Claude's words plain, yours muted on the right, each
+   change a link on a line of its own. */
+.chat-bubble { position: fixed; right: 14px; bottom: 14px; z-index: 6; width: 40px; height: 40px; min-width: 0; padding: 0;
+  border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--accent); font-size: 18px;  /* a glyph, as .asking's */
+  box-shadow: 0 4px 16px rgb(0 0 0 / .12); }
+body:has(> .running-timer) .chat-bubble { bottom: 64px; }
+.chat[popover] { inset: auto 14px 14px auto; margin: 0; width: min(26rem, calc(100vw - 28px)); height: min(34rem, calc(100vh - 28px));
+  display: none; flex-direction: column; padding: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line);
+  border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .18); }
+.chat[popover]:popover-open { display: flex; }
+.chat-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 6px 6px 14px; border-bottom: 1px solid var(--line);
+  font-size: var(--fs-s); font-weight: 600; color: var(--muted); }
+.chat .log { flex: 1 1 auto; overflow-y: auto; list-style: none; margin: 0; padding: 10px 14px; font-size: var(--fs-m); }
+.chat .log li { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat .log .you { margin-left: 20%; text-align: right; color: var(--muted); }
+.chat .log .change { font-size: var(--fs-s); margin-top: -4px; }
+.chat .log :is(.error, .note, .wait) { font-size: var(--fs-s); color: var(--muted); }
+.chat .log .error::before { content: "⚠ "; }
+.chat form { margin: 0; padding: 8px; border-top: 1px solid var(--line); }
+.chat textarea { resize: none; font-size: var(--fs-m); }
+
 /* A phone: only for reading and capture. Every title gets its line, read across; everything else comes after it. */
 @media (max-width: 600px) {
   /* A row: grip and ✓ (or ▸), then the title across the line, leaving room for ▶ alone; a date, a button or a slider

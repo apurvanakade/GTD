@@ -115,6 +115,13 @@
     <p class="row"><button class="primary">Add</button> <button type="submit" formmethod="dialog" formnovalidate>Cancel</button></p>
   </form>
 </dialog>
+{#- The chat (with a key): ✻ opens a window where Claude changes the data as asked (static/chat.js, gtd/chat.py). #}
+{% if ai %}<button type="button" class="chat-bubble icon" title="Chat with Claude" aria-label="Chat with Claude">✻</button>
+<section class="chat" popover="manual" aria-label="Chat with Claude">
+  <div class="chat-head"><span>Claude</span><span><button type="button" class="chat-new icon" title="New chat" aria-label="New chat">↺</button><button type="button" class="chat-close icon" title="Close (Esc)" aria-label="Close">×</button></span></div>
+  <ol class="log" aria-live="polite"></ol>
+  <form><textarea name="text" rows="2" placeholder="Ask for a change…" aria-label="Message" required></textarea></form>
+</section>{% endif %}
 {#- Every task, project, horizon and reference item opens in an overlay over the page it was clicked on (static/overlays.js
     makes them); ?project=, ?task=… open the page with theirs. #}
 {% for src in overlays %}<dialog class="overlay" tabindex="-1"><button type="button" class="close icon" title="Close (Esc)" aria-label="Close">×</button><iframe title="Overlay" src="{{ src }}"></iframe></dialog>
