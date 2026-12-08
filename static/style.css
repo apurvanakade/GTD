@@ -5,7 +5,7 @@
   --line: light-dark(#ecebe9, #35312e); --card: light-dark(#ffffff, #262220); --soft: light-dark(#f2f1ef, #2a2624);
   --accent: light-dark(#2563eb, #60a5fa); --accent-fg: light-dark(#ffffff, #0c0a09); --warn: light-dark(#b45309, #fbbf24);
   --danger: light-dark(#b91c1c, #f87171); --good: light-dark(#16a34a, #4ade80);
-  --claude: #d97757;  /* Claude's orange: the chat bubble's mark */
+  --claude: light-dark(#c96442, #d97757);  /* Claude's orange: the chat bubble's mark, nothing else */
   /* Type scale: body text 1rem; every list row --fs-m; meta, hints and small controls --fs-s; tags and counts --fs-xs. */
   --fs-xs: .75rem; --fs-s: .8125rem; --fs-m: .9rem;
   --nav-h: 0px;  /* the nav's height, which misc.js keeps set (the review's sticky step list sits under it) */

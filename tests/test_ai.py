@@ -500,6 +500,18 @@ def test_chat(client, conn, fake_ai, tmp_path):
     assert chat(client, "hello")[0] == {"type": "error", "text": "Claude couldn't be reached. Nothing more was changed."}
     assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
     fake_ai.error = None
+    # Cut off asking for a tool, or the page left mid-turn: no tool use is kept without its result.
+    fake_ai.reply(use("add_task", title="half", where="inbox"))
+    fake_ai.replies[-1].stop_reason = "max_tokens"
+    assert chat(client, "add half")[-2] == {"type": "error", "text": "Claude stopped (max_tokens)."}
+    assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
+    fake_ai.reply(use("add_task", title="left", where="inbox"))
+    fake_ai.reply(says("Added."))
+    r = client.post("/chat", data={"text": "add left"}, buffered=False)
+    assert json.loads(next(iter(r.response)))["type"] == "change"
+    r.close()
+    assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
+    fake_ai.replies.clear()
 
     # Untouched for over an hour: a new conversation.
     (tmp_path / "chat.json").write_text(json.dumps({"messages": kept, "used": time.time() - 7200}))

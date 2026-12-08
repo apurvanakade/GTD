@@ -597,7 +597,7 @@ def where_from(page, opened):
 
 def turn(c, messages, text):
     """One turn: Claude answers `text`, calling tools until it's done. Yields the chat's events; `messages` grows
-    with the turn (left as it was if the turn fails before it's whole, so the conversation stays valid)."""
+    with the turn (left as it was if the turn fails: no call, cut off, too many steps; so the conversation stays valid)."""
     start = len(messages)
     messages.append({"role": "user", "content": text})
     system = ai.CHAT + "\n\nThe schema:\n" + db.SCHEMA
@@ -612,7 +612,8 @@ def turn(c, messages, text):
         if said:
             yield {"type": "text", "text": said}
         if r.stop_reason != "tool_use":
-            if r.stop_reason not in ("end_turn", "stop_sequence"):
+            if r.stop_reason not in ("end_turn", "stop_sequence"):  # cut off, maybe mid tool use: not kept
+                del messages[start:]
                 yield {"type": "error", "text": f"Claude stopped ({r.stop_reason})."}
             return
         results = []
@@ -630,6 +631,7 @@ def turn(c, messages, text):
                 log.exception("chat: %s", b.name)
                 results.append({"type": "tool_result", "tool_use_id": b.id, "content": f"Failed: {e}", "is_error": True})
         messages.append({"role": "user", "content": results})
+    del messages[start:]
     yield {"type": "error", "text": "Stopped: that took too many steps."}
 
 
@@ -654,12 +656,12 @@ def chat_send():
             if used and time.time() - used > STALE:
                 messages = []
                 yield json.dumps({"type": "fresh"}) + "\n"
-            try:
-                for event in turn(c, messages, f"{where_from(page, opened)}\n{text}"):
-                    changed = changed or event["type"] == "change"
-                    yield json.dumps(event, ensure_ascii=False) + "\n"
-            finally:
-                save(messages)
+            # Saved only once the turn has run to its end (a failed one has cut itself back): a page left mid-turn
+            # closes this at a yield, maybe between a tool use and its result, and the file stays as before the turn.
+            for event in turn(c, messages, f"{where_from(page, opened)}\n{text}"):
+                changed = changed or event["type"] == "change"
+                yield json.dumps(event, ensure_ascii=False) + "\n"
+            save(messages)
             yield json.dumps({"type": "done", "changed": changed}) + "\n"
         finally:
             busy.release()
