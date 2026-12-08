@@ -10,6 +10,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+from datetime import datetime
 
 from flask import Response, request, stream_with_context, url_for
 
@@ -50,7 +51,10 @@ TASK_FIELDS = {
     "remind": {"type": "string", "description": "when to send a phone reminder, local time; \"\" clears"},
     "category": {"type": "string", "description": "a word or two; \"\" clears"},
     "contexts": {"type": "array", "items": {"type": "string"}, "description": "one-word names; replaces the task's"},
+    "serves": {"type": ["integer", "null"], "description": "an H0 task's goal or area (horizons id); null unlinks"},
 }
+SERVES = {"type": ["integer", "null"], "description": "the goal or area (horizons id) it serves; null unlinks"}
+WHEN = {"type": "string", "description": "local time, YYYY-MM-DD HH:MM"}
 
 
 def tool(name, description, properties, required=()):
@@ -71,10 +75,10 @@ TOOLS = [
          {"id": {"type": "integer"}, "action": {"type": "string", "enum": ["complete", "abandon", "revive"]}},
          ["id", "action"]),
     tool("add_project", "Add a project.", {"title": {"type": "string"}, "outcome": {"type": "string"},
-                                           "notes": {"type": "string"}}, ["title"]),
+                                           "notes": {"type": "string"}, "serves": SERVES}, ["title"]),
     tool("update_project", "Change a project: only the fields given; \"\" clears the outcome.",
          {"id": {"type": "integer"}, "title": {"type": "string"}, "outcome": {"type": "string"},
-          "notes": {"type": "string"}}, ["id"]),
+          "notes": {"type": "string"}, "serves": SERVES}, ["id"]),
     tool("set_project_state", "Close a project as done or abandoned (its open steps close with it), or revive one.",
          {"id": {"type": "integer"}, "action": {"type": "string", "enum": ["done", "abandon", "revive"]}},
          ["id", "action"]),
@@ -82,6 +86,36 @@ TOOLS = [
          ["title"]),
     tool("update_reference", "Change a reference item: only the fields given.",
          {"id": {"type": "integer"}, "title": {"type": "string"}, "notes": {"type": "string"}}, ["id"]),
+    tool("add_horizon", "Add a goal (H3) or an area of focus (H2).",
+         {"level": {"type": "string", "enum": ["goal", "area"]}, "title": {"type": "string"},
+          "outcome": {"type": "string", "description": "a goal's \"done when\", an area's standard"},
+          "notes": {"type": "string"}, "serves": {**SERVES, "description": "a goal's area (horizons id)"}},
+         ["level", "title"]),
+    tool("update_horizon", "Change a horizon: only the fields given. The purpose and vision are one note each "
+         "(notes); outcome is a goal's or area's; vision (its line in the vision) and balance an area's; serves a goal's.",
+         {"id": {"type": "integer"}, "title": {"type": "string"}, "notes": {"type": "string"},
+          "outcome": {"type": "string", "description": "\"\" clears"},
+          "vision": {"type": "string", "description": "\"\" clears"},
+          "balance": {"type": ["integer", "null"], "minimum": -3, "maximum": 3,
+                      "description": "-3 far too little attention .. 0 balanced .. 3 far too much; null clears"},
+          "serves": {**SERVES, "description": "a goal's area (horizons id); null unlinks"}}, ["id"]),
+    tool("delete_horizon", "Delete a goal or area for good (what serves it stays, unlinked).",
+         {"id": {"type": "integer"}}, ["id"]),
+    tool("update_context", "Rename a context; a name another context has merges the two.",
+         {"id": {"type": "integer"}, "name": {"type": "string"}}, ["id", "name"]),
+    tool("delete_context", "Delete a context for good (its tasks stay, without it).", {"id": {"type": "integer"}},
+         ["id"]),
+    tool("timer", "start timing an open task (stopping what's running), or stop the timer.",
+         {"action": {"type": "string", "enum": ["start", "stop"]}, "task_id": {"type": "integer"}}, ["action"]),
+    tool("update_time_entry", "Change a time entry's start or end (setting the running one's end stops it).",
+         {"id": {"type": "integer"}, "start": WHEN, "end": WHEN}, ["id"]),
+    tool("delete_time_entry", "Delete a time entry.", {"id": {"type": "integer"}}, ["id"]),
+    tool("move", "Reorder a list: move one item to its top or bottom, or before or after another of the same list. "
+         "task: in its task list (Inbox, Next, Waiting or Someday); step: among its project's open steps (next "
+         "actions stay first); project: the open projects; goal, area, context: theirs.",
+         {"kind": {"type": "string", "enum": ["task", "step", "project", "goal", "area", "context"]},
+          "id": {"type": "integer"}, "to": {"type": "string", "enum": ["top", "bottom", "before", "after"]},
+          "other_id": {"type": "integer", "description": "with before or after"}}, ["kind", "id", "to"]),
 ]
 
 READS = {sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_FUNCTION, getattr(sqlite3, "SQLITE_RECURSIVE", 33)}
@@ -190,6 +224,8 @@ def add_task(c, args):
     title = fields.pop("title")
     contexts = context_names(args.get("contexts", []))
     id = db.add_task(c, title, today=today(), contexts=contexts, **fields)
+    if "serves" in args:
+        db.link_task(c, id, args["serves"])
     text, href = task_line(c, id, "Added")
     return f"Added task {id}.", (f"{text} to {landing(db.get_task(c, id))[0]}", href)
 
@@ -217,6 +253,8 @@ def update_task(c, args):
     if "contexts" in args:
         db.set_task_contexts(c, t["id"], context_names(args["contexts"]))
     db.update_task(c, t["id"], today=today(), **fields)
+    if "serves" in args:
+        db.link_task(c, t["id"], args["serves"])
     text, href = task_line(c, t["id"], "Changed")
     return f"Changed task {t['id']}.", (f"{text} · {landing(db.get_task(c, t['id']))[0]}", href)
 
@@ -252,6 +290,8 @@ def add_project(c, args):
     id = db.add_project(c, args["title"], notes=args.get("notes", ""))
     if args.get("outcome"):
         db.set_project_outcome(c, id, args["outcome"])
+    if "serves" in args:
+        db.link_project(c, id, args["serves"])
     return f"Added project {id}.", (f"Added project “{args['title']}”", url_for("project_view", id=id))
 
 
@@ -264,6 +304,8 @@ def update_project(c, args):
         db.update_project(c, p["id"], **fields)
     if "outcome" in args:
         db.set_project_outcome(c, p["id"], args["outcome"])
+    if "serves" in args:
+        db.link_project(c, p["id"], args["serves"])
     title = fields.get("title", p["title"])
     return f"Changed project {p['id']}.", (f"Changed project “{title}”", url_for("project_view", id=p["id"]))
 
@@ -302,9 +344,193 @@ def update_reference(c, args):
     return f"Changed reference item {item['id']}.", (f"Changed “{title}”", url_for("reference_view", id=item["id"]))
 
 
+def horizon(c, id):
+    h = db.get_horizon(c, id)
+    if not h:
+        raise Wrong(f"No horizon {id}.")
+    return h
+
+
+def horizon_line(c, id, verb):
+    h = db.get_horizon(c, id)
+    return f"{verb} {h['level']} “{h['title']}”", url_for("horizon_view", id=id)
+
+
+def add_horizon(c, args):
+    level, title = args["level"], args["title"].strip()
+    if level not in ("goal", "area"):
+        raise Wrong("Only goals and areas can be added.")
+    if not title:
+        raise Wrong("A title can't be blank.")
+    if args.get("serves") is not None and level != "goal":
+        raise Wrong("Only a goal serves an area.")
+    id = db.add_horizon(c, level, title)
+    if args.get("notes"):
+        db.update_horizon(c, id, notes=args["notes"])
+    if args.get("outcome"):
+        db.set_horizon_outcome(c, id, args["outcome"])
+    if args.get("serves") is not None:
+        db.set_goal_area(c, id, args["serves"])
+    return f"Added {level} {id}.", horizon_line(c, id, "Added")
+
+
+def update_horizon(c, args):
+    h = horizon(c, args["id"])
+    owns = {"outcome": ("goal", "area"), "vision": ("area",), "balance": ("area",), "serves": ("goal",)}
+    if bad := [k for k, levels in owns.items() if k in args and h["level"] not in levels]:
+        raise Wrong(f"A {h['level']} has no {', '.join(bad)}.")
+    if args.get("balance") is not None and args["balance"] not in range(-3, 4):
+        raise Wrong("A balance is -3 .. 3.")
+    fields = {k: args[k] for k in ("title", "notes") if k in args}
+    if "title" in fields and not fields["title"].strip():
+        raise Wrong("A title can't be blank.")
+    if fields:
+        db.update_horizon(c, h["id"], **fields)
+    if "outcome" in args:
+        db.set_horizon_outcome(c, h["id"], args["outcome"])
+    if "vision" in args:
+        db.set_area_vision(c, h["id"], args["vision"])
+    if "balance" in args:
+        db.set_area_balance(c, h["id"], args["balance"])
+    if "serves" in args:
+        db.set_goal_area(c, h["id"], args["serves"])
+    return f"Changed {h['level']} {h['id']}.", horizon_line(c, h["id"], "Changed")
+
+
+def delete_horizon(c, args):
+    h = horizon(c, args["id"])
+    if h["level"] not in ("goal", "area"):
+        raise Wrong(f"The {h['level']} can't be deleted.")
+    db.delete_horizon(c, h["id"])
+    return f"Deleted {h['level']} {h['id']}.", (f"Deleted {h['level']} “{h['title']}”", None)
+
+
+def context(c, id):
+    x = db.get_context(c, id)
+    if not x:
+        raise Wrong(f"No context {id}.")
+    return x
+
+
+def update_context(c, args):
+    x = context(c, args["id"])
+    name = context_names([args["name"]])[0]
+    into = db.get_context(c, db.rename_context(c, x["id"], name))
+    if into["id"] != x["id"]:
+        return f"Merged context {x['id']} into {into['id']}.", (f"Merged @{x['name']} into @{into['name']}", None)
+    return f"Renamed context {x['id']}.", (f"Renamed @{x['name']} to @{name}", None)
+
+
+def delete_context(c, args):
+    x = context(c, args["id"])
+    db.delete_context(c, x["id"])
+    return f"Deleted context {x['id']}.", (f"Deleted @{x['name']}", None)
+
+
+def timer(c, args):
+    if args["action"] == "stop":
+        running = db.timer_running(c)
+        if not running:
+            raise Wrong("The timer isn't running.")
+        db.timer_stop(c, now())
+        return "Stopped the timer.", (f"Stopped the timer on “{running['title']}”", url_for("timer_view"))
+    if "task_id" not in args:
+        raise Wrong("start needs task_id.")
+    t = open_task(c, args["task_id"])
+    if t["state"] != "open":
+        raise Wrong(f"Task {t['id']} is {t['state']}.")
+    db.timer_start(c, t["id"], now())
+    return f"Timing task {t['id']}.", (f"Started the timer on “{t['label']}”", url_for("timer_view"))
+
+
+def past_time(raw):
+    try:
+        when = datetime.fromisoformat(raw.strip()).astimezone()  # a time without a zone is local
+    except ValueError:
+        raise Wrong(f"Unreadable time {raw!r}: YYYY-MM-DD HH:MM, local.") from None
+    if when > now():
+        raise Wrong(f"{raw} is in the future.")
+    return db.iso(when)
+
+
+def entry(c, id):
+    e = db.get_entry(c, id)
+    if not e:
+        raise Wrong(f"No time entry {id}.")
+    return e
+
+
+def update_time_entry(c, args):
+    e = entry(c, args["id"])
+    fields = {col: past_time(args[k]) for k, col in (("start", "start_time"), ("end", "end_time")) if k in args}
+    start, end = fields.get("start_time", e["start_time"]), fields.get("end_time", e["end_time"])
+    if end and end < start:
+        raise Wrong("The end is before the start.")
+    db.update_entry(c, e["id"], **fields)
+    t = db.get_task(c, e["task_id"])
+    return f"Changed time entry {e['id']}.", (f"Changed a time entry of “{t['label']}”", url_for("timer_view"))
+
+
+def delete_time_entry(c, args):
+    e = entry(c, args["id"])
+    t = db.get_task(c, e["task_id"])
+    db.delete_entry(c, e["id"])
+    return f"Deleted time entry {e['id']}.", (f"Deleted a time entry of “{t['label']}”", url_for("timer_view"))
+
+
+def in_order(c, kind, id):
+    """The list an item is in: its ids in order, a function putting them in a new order, the item's name and link."""
+    if kind in ("task", "step"):
+        t = open_task(c, id)
+        name, href = f"“{t['label']}”", url_for("task_view", id=id)
+        if kind == "step":
+            if t["state"] != "open" or not t["project_id"]:
+                raise Wrong(f"Task {id} is not an open project step.")
+            pid = t["project_id"]
+            ids = [r["id"] for r in db.project_tasks(c, pid)]
+            return ids, lambda ids: db.reorder_project(c, pid, ids), name, href
+        which = db.list_of(c, id)
+        if not which:
+            raise Wrong(f"Task {id} is in no task list (closed, or a later step: use kind=step).")
+        ids = [r[0] for r in c.execute(f"""SELECT t.id FROM tasks t LEFT JOIN list_positions lp ON lp.task_id = t.id
+            WHERE {db.LIST} = ? ORDER BY {db.LIST_ORDER[which]}""", (which,))]
+        return ids, lambda ids: db.reorder_tasks(c, ids), name, href
+    if kind == "project":
+        p = project(c, id)
+        ids = [r["id"] for r in db.open_projects(c)]
+        return ids, lambda ids: db.reorder_projects(c, ids), f"“{p['title']}”", url_for("project_view", id=id)
+    if kind in ("goal", "area"):
+        h = horizon(c, id)
+        ids = [r["id"] for r in db.horizons(c)[kind]]
+        return ids, lambda ids: db.reorder_horizons(c, kind, ids), f"“{h['title']}”", url_for("horizon_view", id=id)
+    x = context(c, id)
+    return [r["id"] for r in db.contexts(c)], lambda ids: db.reorder_contexts(c, ids), f"@{x['name']}", None
+
+
+def move(c, args):
+    kind, id, to, other = args["kind"], args["id"], args["to"], args.get("other_id")
+    ids, reorder, name, href = in_order(c, kind, id)
+    if id not in ids:
+        raise Wrong(f"{kind} {id} is in no open list to reorder.")
+    ids.remove(id)
+    if to in ("before", "after"):
+        if other not in ids:
+            raise Wrong(f"{kind} {other} isn't in the same list." if other else f"{to} needs other_id.")
+        at = ids.index(other) + (to == "after")
+    else:
+        at = 0 if to == "top" else len(ids)
+    ids.insert(at, id)
+    reorder(ids)
+    where = {"top": "to the top", "bottom": "to the bottom"}.get(to) or f"{to} {in_order(c, kind, other)[2]}"
+    return f"Moved {kind} {id} {where}.", (f"Moved {name} {where}", href)
+
+
 WRITES = {"add_task": add_task, "update_task": update_task, "set_task_state": set_task_state,
           "add_project": add_project, "update_project": update_project, "set_project_state": set_project_state,
-          "add_reference": add_reference, "update_reference": update_reference}
+          "add_reference": add_reference, "update_reference": update_reference, "add_horizon": add_horizon,
+          "update_horizon": update_horizon, "delete_horizon": delete_horizon, "update_context": update_context,
+          "delete_context": delete_context, "timer": timer, "update_time_entry": update_time_entry,
+          "delete_time_entry": delete_time_entry, "move": move}
 
 
 def run_tool(c, name, args):
@@ -313,8 +539,11 @@ def run_tool(c, name, args):
         return query(c, args.get("sql", "")), None
     if name not in WRITES:
         raise Wrong(f"No tool {name}.")
-    with db.transaction(c):
-        return WRITES[name](c, args)
+    try:
+        with db.transaction(c):
+            return WRITES[name](c, args)
+    except ValueError as e:  # db's own refusal (a link to the wrong level, a task not H0): nothing was written
+        raise Wrong(str(e)) from None
 
 
 # ------------------------------------------------------------------ the conversation

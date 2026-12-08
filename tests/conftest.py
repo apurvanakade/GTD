@@ -79,9 +79,9 @@ def said(text):
     return SimpleNamespace(type="text", text=text)
 
 
-def use(name, ref="t1", **input):
+def use(tool, ref="t1", /, **input):
     """A tool use block of a chat response (FakeAI.reply()), `ref` its id."""
-    return SimpleNamespace(type="tool_use", id=ref, name=name, input=input)
+    return SimpleNamespace(type="tool_use", id=ref, name=tool, input=input)
 
 
 @pytest.fixture

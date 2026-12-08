@@ -362,7 +362,7 @@ def told(call):
 def test_chat(client, conn, fake_ai, tmp_path):
     """The chat bubble: Claude reads with SQL and changes the data through db's functions, so the app's rules hold;
     the conversation goes on across turns until New chat or until it's stale."""
-    seed(conn)
+    s = seed(conn)
     assert 'class="chat-bubble' in client.get("/inbox").get_data(as_text=True)
     garden = conn.execute("SELECT max(id) FROM projects").fetchone()[0] + 1
     fake_ai.reply(use("query", sql="SELECT id, title FROM projects WHERE title = 'Kitchen'"))
@@ -419,6 +419,80 @@ def test_chat(client, conn, fake_ai, tmp_path):
     t = db.get_task(conn, grout)
     assert (t["inbox"], t["due_date"], t["contexts"], t["label"]) == (1, None, None, "Home: buy grout")
     assert db.get_task(conn, 1) is None and events[1]["text"] == "Filed “inbox item” to Reference"
+
+    # Horizons: a goal serving Home, Work's balance and vision line, a project under the goal; each level's own fields,
+    # an H0 task alone hanging under one, purpose kept.
+    fake_ai.reply(use("add_horizon", "a", level="goal", title="Grow food", outcome="A bed of greens", serves=s["area"]),
+                  use("update_horizon", "b", id=s["work"], balance=-2, vision="Calm weeks"),
+                  use("update_horizon", "c", id=s["goal"], vision="x"), use("update_task", "d", id=3, serves=s["goal"]),
+                  use("delete_horizon", "e", id=db.horizons(conn)["purpose"][0]["id"]))
+    fake_ai.reply(says(""))
+    events = chat(client, "a goal to grow food under Home; Work gets too little attention")
+    grow = next(g["id"] for g in db.horizons(conn)["goal"] if g["title"] == "Grow food")
+    assert [e.get("text") for e in events] == ["Added goal “Grow food”", "Changed area “Work”", None]
+    assert events[0]["href"] == f"/horizons/{grow}"
+    g, w = db.get_horizon(conn, grow), db.get_horizon(conn, s["work"])
+    assert (g["area_id"], g["outcome"], w["balance"], w["vision"]) == (s["area"], "A bed of greens", -2, "Calm weeks")
+    errors = told(fake_ai.calls[-1])
+    assert errors["c"] == ("A goal has no vision.", True) and errors["d"] == ("task 3 is not an H0 task", True)
+    assert errors["e"] == ("The purpose can't be deleted.", True)
+    vacuum = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "vacuum")  # the next instance, serving Home too
+    serves = lambda: conn.execute("SELECT area_id FROM task_areas WHERE task_id = ?", (vacuum,)).fetchone()
+    assert serves()[0] == s["area"]
+    fake_ai.reply(use("update_project", id=s["stalled"], serves=grow), use("update_task", "t2", id=vacuum, serves=None))
+    fake_ai.reply(says(""))
+    chat(client, "Stalled serves the new goal; vacuum serves nothing")
+    assert conn.execute("SELECT horizon_id FROM project_horizons WHERE project_id = ?", (s["stalled"],)).fetchone()[0] == grow
+    assert serves() is None
+
+    # Contexts: a rename onto another's name merges; a delete; a name that can't be one.
+    ids = {x["name"]: x["id"] for x in db.contexts(conn)}
+    fake_ai.reply(use("update_context", id=ids["errands"], name="@morning"), use("delete_context", "t2", id=ids["gone"]),
+                  use("update_context", "t3", id=ids["morning"], name="two words"))
+    fake_ai.reply(says(""))
+    events = chat(client, "fold errands into morning, drop gone")
+    assert events[:2] == [{"type": "change", "text": "Merged @errands into @morning", "href": None},
+                          {"type": "change", "text": "Deleted @gone", "href": None}]
+    assert [x["name"] for x in db.contexts(conn)] == ["shop", "morning"] and "two words" in told(fake_ai.calls[-1])["t3"][0]
+    assert db.get_task(conn, vacuum)["contexts"] == "morning"
+
+    # The timer: stop what's running, nothing to stop, start another; an entry's times (local), never ahead or reversed.
+    measure = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "measure wall")
+    fake_ai.reply(use("timer", action="stop"), use("timer", "t2", action="stop"),
+                  use("timer", "t3", action="start", task_id=measure),
+                  use("update_time_entry", "t4", id=1, start="2026-10-21 09:00"),
+                  use("update_time_entry", "t5", id=1, end="2026-10-25 09:00"),
+                  use("update_time_entry", "t6", id=1, end="2026-10-20 09:00"), use("delete_time_entry", "t7", id=2))
+    fake_ai.reply(says(""))
+    events = chat(client, "stop the timer, time measuring the wall, fix yesterday's entry")
+    assert [e["text"] for e in events if e["type"] == "change"] == [
+        "Stopped the timer on “call mum”", "Started the timer on “measure wall”", "Changed a time entry of “buy tiles”",
+        "Deleted a time entry of “call mum”"]
+    assert db.timer_running(conn)["task_id"] == measure and db.get_entry(conn, 2) is None
+    assert db.get_entry(conn, 1)["start_time"] == db.iso(datetime(2026, 10, 21, 9, 0).astimezone())
+    errors = told(fake_ai.calls[-1])
+    assert errors["t2"] == ("The timer isn't running.", True) and errors["t5"] == ("2026-10-25 09:00 is in the future.", True)
+    assert errors["t6"] == ("The end is before the start.", True)
+
+    # Moves: in a task list, among a project's steps, the projects, the areas, the contexts.
+    mail = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "sort mail")
+    fake_ai.reply(use("move", kind="task", id=mail, to="after", other_id=measure),
+                  use("move", "t2", kind="project", id=s["stalled"], to="top"),
+                  use("move", "t3", kind="area", id=s["work"], to="before", other_id=s["area"]),
+                  use("move", "t4", kind="step", id=4, to="bottom"),
+                  use("move", "t5", kind="task", id=3, to="top"), use("move", "t6", kind="project", id=1, to="before"))
+    fake_ai.reply(says(""))
+    events = chat(client, "sort mail after measure wall, Stalled first, Work above Home, Bob's quote last")
+    assert [e["text"] for e in events if e["type"] == "change"] == [
+        "Moved “Home: sort mail” after “measure wall”", "Moved “Stalled” to the top", "Moved “Work” before “Home”",
+        "Moved “quote from Bob” to the bottom"]
+    nexts = [t["id"] for t in db.next_list(conn)]
+    assert nexts.index(mail) == nexts.index(measure) + 1
+    assert db.open_projects(conn)[0]["id"] == s["stalled"]
+    assert [h["id"] for h in db.horizons(conn)["area"]] == [s["work"], s["area"]]
+    assert [t["id"] for t in db.project_tasks(conn, s["active"])][-1] == 4
+    errors = told(fake_ai.calls[-1])
+    assert "use kind=step" in errors["t5"][0] and errors["t6"] == ("before needs other_id.", True)
 
     # A failed call: nothing of the turn is kept, so the conversation stays valid.
     kept = json.loads((tmp_path / "chat.json").read_text())["messages"]
