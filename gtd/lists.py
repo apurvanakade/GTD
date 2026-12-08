@@ -105,7 +105,7 @@ def stay_in_view(fields):
         fields["contexts"] = chosen
         return True
     elif chosen and not {n.lower() for n in fields["contexts"]} & {n.lower() for n in chosen}:
-        flash(f"Added @{' @'.join(fields['contexts'])}, but the filter hides it.")
+        warn(f"Added @{' @'.join(fields['contexts'])}, but the filter hides it.")  # once, for several lines
 
 
 @app.post("/tasks/<int:id>/contexts")

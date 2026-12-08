@@ -349,7 +349,7 @@ def test_capture_on_inbox_has_no_flash_and_blank_is_ignored(client, conn):
 
 def test_capture_adds_a_task_a_line(client, conn):
     """A title of several lines (a mind sweep) adds a task a line, in the order typed, each with its own marks and the
-    form's boxes, blank lines skipped, in one flash. One "＋ New project…" takes them all; a box's warning shows once."""
+    form's boxes, blank lines skipped, in one flash. One "＋ New project…" takes them all; a box's warning shows once, as does the filter's."""
     r = client.post("/capture", data={"title": "milk\r\n\n  eggs ^fri \nbread @shop\n"},
                     headers={"Referer": "http://localhost/projects"}, follow_redirects=True)
     assert [(t["title"], t["due_date"], t["contexts"]) for t in db.inbox_tasks(conn)] == [
@@ -362,6 +362,11 @@ def test_capture_adds_a_task_a_line(client, conn):
                                       "recur": "weekly"}, headers={"Referer": "http://localhost/projects"},
                     follow_redirects=True)
     assert r.get_data(as_text=True).count("“weekly” dropped") == 1
+    db.add_task(conn, "seen", contexts=["home"])
+    client.set_cookie("contexts", str(next(x["id"] for x in db.contexts(conn) if x["name"] == "home")))
+    r = client.post("/capture", data={"title": "run\nswim", "project_id": "h0", "step": "next", "context": "gym"},
+                    headers={"Referer": "http://localhost/next"}, follow_redirects=True)
+    assert r.get_data(as_text=True).count("but the filter hides it") == 1
 
 
 def test_bookmarklet_captures_a_page(client, conn):
