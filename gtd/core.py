@@ -138,9 +138,12 @@ def fetched():
 
 
 def warn(message):
-    """Something typed couldn't be read. A flash, and the bookmarklet's popup stays open to show it (capture())."""
-    flash(message)
+    """Something typed couldn't be read or won't show. A flash, once a request (several lines added at once read the
+    same boxes), and the bookmarklet's popup stays open to show it (capture())."""
     g.warned = True
+    if message not in g.setdefault("warnings", set()):
+        g.warnings.add(message)
+        flash(message)
 
 
 def back(default="next_view", **args):

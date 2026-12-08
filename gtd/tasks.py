@@ -8,7 +8,8 @@ from flask import abort, flash, g, get_flashed_messages, redirect, render_templa
 import db
 from .core import (WHEN, app, back, conn, fetch_or_back, fetched, form_ids, form_value, local_date, local_minute,
                    new_project_made, now, short_date, today)
-from .forms import H0_STEPS, TARGETS, bookmark, on_calendar, orphaned, resolve_project, task_fields_from_form
+from .forms import (H0_STEPS, TARGETS, bookmark, on_calendar, orphaned, resolve_project, task_fields_from_form,
+                    title_lines)
 from .smart_add import read_later, readable
 from .lists import stay_in_view
 from .projects import project_home
@@ -45,43 +46,54 @@ def landing(t):
 def capture():
     """Every task add form (the task lists' line, the capture dialog and popup, a project page's, the calendar's line
     and its day dialog), and Journal's plain POST: the task goes where its File to and Step put it, the inbox when File
-    to is blank. A title smart add reads (readable()) is read by the page's JS (task_read()), or for a client that
-    isn't a browser, with no JS, on a thread of its own (read_later())."""
+    to is blank. A title of several lines (title_lines()) adds a task a line, in the order typed, each with its own
+    marks and the form's boxes. A title smart add reads (readable()) is read by the page's JS (task_read()), or for a
+    client that isn't a browser, with no JS, on a thread of its own (read_later())."""
     c = conn()
-    if not (form_value("title") or form_value("link")):  # nothing to add: answer before reading the form
-        return {"flashes": [], "warned": False} if fetched() else back()
-    typed = form_value("title")
-    fields = task_fields_from_form()
-    bookmark(fields)
-    read = None  # the new task's id, if its title is to be read in plain words (task_read())
-    if fields.get("title"):
-        here = urlsplit(request.referrer or "").path
-        with db.transaction(c):
-            id = db.add_task(c, fields.pop("title"), today=today(), **resolve_project(fields))
+    lines = title_lines()
+    if not (lines or form_value("link")):  # nothing to add: answer before reading the form
+        return {"flashes": [], "warned": False, "reads": []} if fetched() else back()
+    here = urlsplit(request.referrer or "").path
+    added = {}  # where each new task went, unless the page lists it: {place: [what was added there]}
+    reads = []  # the new tasks' ids whose titles are to be read in plain words (task_read())
+    made = None  # a project "＋ New project…" made for the first line: the others join it
+    with db.transaction(c):
+        for typed in reversed(lines or [None]):  # each goes on top: the last first keeps the order typed
+            fields = task_fields_from_form(title=typed)
+            bookmark(fields)
+            if made:
+                fields.pop("new_project", None)
+                fields["project_id"] = made
+            elif fields.get("new_project"):
+                made = resolve_project(fields)["project_id"]
+            id = db.add_task(c, fields.pop("title"), today=today(), **fields)
             t = db.get_task(c, id)
             place, pages = landing(t)
             if here in pages and stay_in_view(fields):  # on a filtered list showing it: the filter's contexts
                 db.set_task_contexts(c, id, fields["contexts"])
                 t = db.get_task(c, id)
-        if here not in pages:  # else the page shows it
-            parts = [f"Added to {place}: {t['label']}"]
-            if "due_date" in fields:
-                parts.append(f"due {fields['due_date']}")
-            if "recur" in fields:
-                parts.append(f"↻ {fields['recur']}")
-            if fields.get("remind_at"):
-                parts.append(f"reminder {local_minute(fields['remind_at'], WHEN)}")
-            parts += [f"@{name}" for name in (t["contexts"] or "").split()]
-            flash(" · ".join(parts))
-        if readable(typed):
-            read = id
-    if read and not fetched() and "Sec-Fetch-Site" not in request.headers:  # not a browser (Journal): no JS will ask
-        read_later(read)
-        read = None
+            if here not in pages:  # else the page shows it
+                parts = [t["label"]]
+                if fields.get("due_date"):
+                    parts.append(f"due {fields['due_date']}")
+                if fields.get("recur"):
+                    parts.append(f"↻ {fields['recur']}")
+                if fields.get("remind_at"):
+                    parts.append(f"reminder {local_minute(fields['remind_at'], WHEN)}")
+                parts += [f"@{name}" for name in (t["contexts"] or "").split()]
+                added.setdefault(place, []).insert(0, " · ".join(parts))
+            if readable(typed):
+                reads.insert(0, id)
+    for place, what in added.items():
+        flash(f"Added to {place}: {'; '.join(what)}")
+    if not fetched() and "Sec-Fetch-Site" not in request.headers:  # not a browser (Journal): no JS will ask
+        for id in reads:
+            read_later(id)
+        reads = []
     if fetched():  # the capture dialog, in the background: whatever is open under it stays
-        return {"flashes": get_flashed_messages(), "warned": g.get("warned", False), "read": read}
-    if read:  # the page the form goes back to asks (base.html's data-read)
-        session["read"] = [*session.get("read", []), read][-20:]
+        return {"flashes": get_flashed_messages(), "warned": g.get("warned", False), "reads": reads}
+    if reads:  # the page the form goes back to asks (base.html's data-read)
+        session["read"] = [*session.get("read", []), *reads][-20:]
     return back()
 
 

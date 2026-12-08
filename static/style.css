@@ -119,6 +119,7 @@ option, optgroup { color: var(--fg); background: var(--card); }
 input, textarea { width: 100%; }
 input:focus, textarea:focus, select:focus { outline: none; border-color: var(--accent); }
 textarea { resize: vertical; }
+textarea[name="title"] { resize: none; overflow: hidden; line-height: inherit; }  /* an add form's, a task a line: it grows with them (fields.js) */
 /* Notes: live Markdown (static/notes.js). Markers stay in the text, faint; ** _ ` [](…) show only at the caret. */
 .md-editor {
   background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px;
@@ -279,7 +280,7 @@ body.embed :is(.edit, .project) .autosave, body.embed form.contexts { padding-le
 .popup { padding: 16px; }  /* the bookmarklet's window (capture.html) */
 .popup h2 { margin-top: 0; }
 body.embed .popup :is(input:not([type=checkbox]), .md-editor) { border-color: var(--line); }
-body.embed .popup input[name=title] { width: 100%; }
+body.embed .popup [name=title] { width: 100%; }
 .popup .md-editor { margin-top: 8px; }
 .popup :is(.marks, .bookmark) { font-size: var(--fs-s); }
 .popup .bookmark { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
@@ -335,7 +336,7 @@ header.page .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: ce
 main > .capture { margin-top: 24px; }  /* first on the page, in the header's place */
 .add:focus-within { border-color: var(--accent); }
 .add .plus { color: var(--accent); font-size: 1.25rem; line-height: 1; width: 20px; text-align: center; }
-.add input[name="title"] { flex: 1 1 200px; width: auto; min-width: 0; padding: 6px 10px; }
+.add [name="title"] { flex: 1 1 200px; width: auto; min-width: 0; padding: 6px 10px; }
 /* A task's category box, before its title (category_input()): short and unlabeled. */
 input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add input.category { padding: 6px 10px; }  /* as tall as the title box beside it */
@@ -344,8 +345,8 @@ input.category { flex: 0 0 9em; width: 9em; min-width: 0; }
 .add:not(:focus-within, .in-use) input.category {
   flex-basis: 0; width: 0; padding: 0; border-width: 0; margin-right: -8px;
 }
-.title-pair { display: flex; gap: 8px; margin: 0; }
-.title-pair input[name="title"] { flex: 1 1 auto; width: auto; min-width: 0; }
+.title-pair { display: flex; align-items: flex-start; gap: 8px; margin: 0; }
+.title-pair [name="title"] { flex: 1 1 auto; width: auto; min-width: 0; }
 .title-line input.category { flex-basis: 8em; width: 8em; font-size: var(--fs-m); color: var(--muted); }
 .title-line input.category:focus { color: var(--fg); }
 .add > :is(.task-fields, .add-more) { order: 1; }  /* below the title and its ⏎, which comes last in tab order */
@@ -876,7 +877,7 @@ a.who:hover { color: var(--fg); }
 .tree .add.under:is(:hover, :focus-within) { border-color: var(--line); background: var(--card); }
 .tree .add.under:focus-within { border-color: var(--accent); }
 .tree .add.under .plus { font-size: 1rem; width: 14px; }
-.tree .add.under input[name="title"] { padding: 3px 6px; border-color: transparent; background: transparent; font-size: var(--fs-s); }
+.tree .add.under [name="title"] { padding: 3px 6px; border-color: transparent; background: transparent; font-size: var(--fs-s); }
 .tree .add.under > .primary { width: 24px; height: 24px; }
 .tree .add.under .task-fields { padding-left: 20px; padding-bottom: 4px; }
 /* Its kind select stays; the task's own fields only while it makes an action. */

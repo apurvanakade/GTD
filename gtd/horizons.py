@@ -3,7 +3,7 @@ from flask import abort, flash, redirect, render_template, request, url_for
 
 import db
 from .core import app, back, conn, digits, fetch_or_back, form_ids, form_value, new_project_made, today
-from .forms import resolve_project, task_fields_from_form
+from .forms import resolve_project, task_fields_from_form, title_lines
 from .tasks import landing
 
 
@@ -52,28 +52,33 @@ def horizons_view():
 def horizon_add(id):
     """A goal's or area's add line on Horizons: a new project (`kind=project`), H0 next action (`action`) or,
     under an area, goal (`goal`), already linked here. The action's File to and Step are preset to H0 next: adding it
-    here is the decision to do it."""
+    here is the decision to do it. A title of several lines adds one a line (title_lines()), in the order typed."""
     c = conn()
     h = db.get_horizon(c, id) or abort(404)
     kind = request.form.get("kind")
     if kind not in HORIZON_ADDS.get(h["level"], ()):
         abort(400)
-    if not form_value("title"):
-        return back("horizons_view")
+    made = None  # a project "＋ New project…" made for the first action: the others join it
     with db.transaction(c):
-        if kind == "project":
-            db.link_project(c, new_project_made(form_value("title")), id)
-        elif kind == "goal":
-            db.set_goal_area(c, db.add_horizon(c, "goal", form_value("title")), id)
-        else:  # filed as its File to and Step say (H0 next, preset); only an H0 task hangs here
-            fields = task_fields_from_form()
-            tid = db.add_task(c, fields.pop("title"), today=today(), **resolve_project(fields))
-            t = db.get_task(c, tid)
-            if t["ground"]:
-                db.link_task(c, tid, id)
-            else:
-                flash(f"Added to {landing(t)[0]}: {t['label']}, not under {h['title']}: only H0 actions hang under a "
-                      f"goal or area.")
+        for title in reversed(title_lines()):  # each goes on top: the last first keeps the order typed
+            if kind == "project":
+                db.link_project(c, new_project_made(title), id)
+            elif kind == "goal":
+                db.set_goal_area(c, db.add_horizon(c, "goal", title), id)
+            else:  # filed as its File to and Step say (H0 next, preset); only an H0 task hangs here
+                fields = task_fields_from_form(title=title)
+                if made:
+                    fields.pop("new_project", None)
+                    fields["project_id"] = made
+                elif fields.get("new_project"):
+                    made = resolve_project(fields)["project_id"]
+                tid = db.add_task(c, fields.pop("title"), today=today(), **fields)
+                t = db.get_task(c, tid)
+                if t["ground"]:
+                    db.link_task(c, tid, id)
+                else:
+                    flash(f"Added to {landing(t)[0]}: {t['label']}, not under {h['title']}: only H0 actions hang "
+                          f"under a goal or area.")
     return back("horizons_view")
 
 

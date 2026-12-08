@@ -28,7 +28,7 @@ def said(answer):
 def added(client, conn, line, **form):
     """A task added by an add form's line, as a fetch (the capture dialog): its id, and the id capture() says to read."""
     r = client.post("/capture", data={"title": line, **form}, headers={"X-Requested-With": "fetch"}).get_json()
-    return max(t["id"] for t in db.open_tasks(conn)), r["read"]
+    return max(t["id"] for t in db.open_tasks(conn)), (r["reads"] or [None])[0]
 
 
 def read(client, id):
@@ -147,6 +147,10 @@ def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn
         s["_flashes"] = [("message", "Saved in the background.")]
     assert "Saved in the background." not in client.get("/inbox", headers=FETCH).get_data(as_text=True)
     assert "Saved in the background." in client.get("/inbox").get_data(as_text=True)
+    # Several lines (a mind sweep): each line's task is asked for, in the order typed, a marked one not.
+    r = client.post("/capture", data={"title": "water plants\nfeed cat ^fri\nwalk dog"}, headers=FETCH).get_json()
+    new = {t["title"]: t["id"] for t in db.inbox_tasks(conn)}
+    assert r["reads"] == [new["water plants"], new["walk dog"]]
 
 
 def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch, caplog):
@@ -251,7 +255,7 @@ def test_reading_gives_up_quietly(client, conn, fake_ai):
     n = len(fake_ai.calls)
     for line in ("pay rent ^nov 1", "x" * 501):  # marked by hand, or no one-liner: not to be read
         assert added(client, conn, line)[1] is None
-    assert client.post("/capture", data={"link": "https://ex.com/", "page_title": "Ex"}, headers={"X-Requested-With": "fetch"}).get_json()["read"] is None
+    assert client.post("/capture", data={"link": "https://ex.com/", "page_title": "Ex"}, headers={"X-Requested-With": "fetch"}).get_json()["reads"] == []
     db.complete_task(conn, id, TODAY)
     assert client.post(f"/tasks/{id}/read").status_code == 404 and client.post("/tasks/999/read").status_code == 404
     assert len(fake_ai.calls) == n

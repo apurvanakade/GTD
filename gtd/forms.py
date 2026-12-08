@@ -46,15 +46,23 @@ def filing_rules():
             "targets": {key: {"step": t.step, "name": t.name, "url": url_for(t.endpoint)} for key, t in TARGETS.items()}}
 
 
-def task_fields_from_form(current=None, fixed=None):
+def title_lines():
+    """An add line's title, a task a line (a mind sweep typed or pasted one below the other); blank lines dropped."""
+    return [line.strip() for line in (request.form.get("title") or "").splitlines() if line.strip()]
+
+
+def task_fields_from_form(current=None, fixed=None, title=None):
     """Editable task fields present in the submitted form, read without writing anything. On an add line (no `current`
-    task) the title may end with ^due, *repeat, !remind and @context (split_title()). `fixed` fields win over the
+    task) the title, or `title` in its place (one of title_lines()), may end with ^due, *repeat, !remind and @context
+    (split_title()). `fixed` fields win over the
     form's (an add line that files only one way). A project named in "＋ New project…" comes back as `new_project`,
     to be made by resolve_project() inside the route's transaction."""
     fields = {}
     for name in ("title", "notes", "due_date", "recur", "category"):
         if name in request.form:
             fields[name] = form_value(name)
+    if title is not None:
+        fields["title"] = title
     if "notes" in fields:
         fields["notes"] = fields["notes"] or ""
     raw = request.form.get("project_id")

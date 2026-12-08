@@ -1,4 +1,4 @@
-{% from "_task.html" import add_form, task_fields, category_input with context %}<!doctype html>
+{% from "_task.html" import add_form, task_fields, category_input, title_box with context %}<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -110,7 +110,7 @@
 <dialog class="capture-dialog">
   <form class="capture" method="post" action="{{ url_for('capture') }}">
     <h2>Capture</h2>
-    <p class="title-pair">{{ category_input() }}<input name="title" placeholder="What's on your mind?" autocomplete="off" required></p>
+    <p class="title-pair">{{ category_input() }}{{ title_box("What's on your mind?") }}</p>
     {{ task_fields() }}
     <p class="row"><button class="primary">Add</button> <button type="submit" formmethod="dialog" formnovalidate>Cancel</button></p>
   </form>

@@ -16,7 +16,7 @@ document.addEventListener('submit', e => {
 // may have restored what was typed).
 let pressed = null;
 const inUse = f => f.classList.toggle('in-use', f === pressed || !!f.querySelector('.contexts :checked')
-  || [...f.querySelectorAll('input[name=title], input[name=category], textarea')].some(b => b.value));
+  || [...f.querySelectorAll('[name=title], input[name=category], textarea')].some(b => b.value));
 const addLine = e => e.target.closest?.('form.add');
 ['input', 'change'].forEach(k => document.addEventListener(k, e => { const f = addLine(e); if (f) inUse(f); }));
 document.addEventListener('reset', e => { const f = addLine(e); if (f) setTimeout(() => inUse(f)); });
@@ -112,6 +112,21 @@ document.addEventListener('keydown', e => {
   if ('saveOnChange' in f.dataset) e.target.blur?.();  // its change saves the box in the background
   f.requestSubmit(f.querySelector('button:not([type=button]):not([type=reset]), input[type=submit]'));
 });
+// A task add form's title box (title_box() in _task.html), a task a line: Enter adds, as ⌘Enter does; Shift+Enter
+// starts another line, as a pasted list does. It grows with its lines, and shrinks back once added (reset).
+document.addEventListener('keydown', e => {
+  const f = e.target.form;
+  if (e.key !== 'Enter' || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey || e.isComposing || !e.target.matches('textarea[name=title]')) return;
+  e.preventDefault();
+  f.requestSubmit(f.querySelector('button:not([type=button]):not([type=reset]), input[type=submit]'));
+});
+const fit = box => {  // one line: its own height
+  box.style.height = '';
+  if (box.scrollHeight > box.clientHeight) box.style.height = box.scrollHeight + box.offsetHeight - box.clientHeight + 'px';
+};
+document.addEventListener('input', e => { if (e.target.matches?.('textarea[name=title]')) fit(e.target); });
+document.addEventListener('reset', e => e.target.querySelectorAll?.('textarea[name=title]').forEach(box => { box.style.height = ''; }));
+addEventListener('pageshow', () => document.querySelectorAll('textarea[name=title]').forEach(box => box.value && fit(box)));
 document.addEventListener('keydown', e => {  // Enter in such a box saves it the same way, without a reload
   const el = e.target;
   if (e.key === 'Enter' && el.form && 'saveOnChange' in el.form.dataset && el.matches('input:not(.big)')) { e.preventDefault(); el.blur(); }
@@ -191,7 +206,7 @@ document.addEventListener('change', e => {
         (el.form?.elements.title ?? el).focus();  // leaving the box: a task page saves it
       }};
     }
-    if (!el.matches?.('input[name=title]') || !(el.form?.querySelector('.marks') || el.form && 'saveOnChange' in el.form.dataset)) return null;
+    if (!el.matches?.('[name=title]') || !(el.form?.querySelector('.marks') || el.form && 'saveOnChange' in el.form.dataset)) return null;
     const m = el.value.match(/\s@([\p{L}\p{N}_-]*)$/u);
     return m && {q: lower(m[1]), names: contexts, show: n => '@' + n, take: n => {
       el.value = el.value.replace(/@[\p{L}\p{N}_-]*$/u, `@${n} `);
