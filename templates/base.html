@@ -116,7 +116,7 @@
   </form>
 </dialog>
 {#- The chat (with a key): ✻ opens a window where Claude changes the data as asked (static/chat.js, gtd/chat.py). #}
-{% if ai %}<button type="button" class="chat-bubble icon" title="Chat with Claude" aria-label="Chat with Claude">✻</button>
+{% if ai %}<button type="button" class="chat-bubble icon" title="Chat with Claude" aria-label="Chat with Claude"><svg viewBox="0 0 32 32" width="26" height="26" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.7" stroke-linecap="round"><line x1="18.6" y1="16" x2="29" y2="16"/><line x1="18.3" y1="17.22" x2="25.27" y2="20.93"/><line x1="17.38" y1="18.2" x2="22.62" y2="26.6"/><line x1="16" y1="18.6" x2="16" y2="27"/><line x1="14.66" y1="18.23" x2="9.3" y2="27.14"/><line x1="13.7" y1="17.22" x2="7.17" y2="20.69"/><line x1="13.4" y1="16" x2="3.5" y2="16"/><line x1="13.73" y1="14.74" x2="6.38" y2="10.67"/><line x1="14.62" y1="13.8" x2="9.11" y2="4.98"/><line x1="16" y1="13.4" x2="16" y2="5.5"/><line x1="17.3" y1="13.75" x2="22.25" y2="5.17"/><line x1="18.27" y1="14.74" x2="25.62" y2="10.67"/></svg></button>
 <section class="chat" popover="manual" aria-label="Chat with Claude">
   <div class="chat-head"><span>Claude</span><span><button type="button" class="chat-new icon" title="New chat" aria-label="New chat">↺</button><button type="button" class="chat-close icon" title="Close (Esc)" aria-label="Close">×</button></span></div>
   <ol class="log" aria-live="polite"></ol>

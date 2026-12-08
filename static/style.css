@@ -5,6 +5,7 @@
   --line: light-dark(#ecebe9, #35312e); --card: light-dark(#ffffff, #262220); --soft: light-dark(#f2f1ef, #2a2624);
   --accent: light-dark(#2563eb, #60a5fa); --accent-fg: light-dark(#ffffff, #0c0a09); --warn: light-dark(#b45309, #fbbf24);
   --danger: light-dark(#b91c1c, #f87171); --good: light-dark(#16a34a, #4ade80);
+  --claude: #d97757;  /* Claude's orange: the chat bubble's mark */
   /* Type scale: body text 1rem; every list row --fs-m; meta, hints and small controls --fs-s; tags and counts --fs-xs. */
   --fs-xs: .75rem; --fs-s: .8125rem; --fs-m: .9rem;
   --nav-h: 0px;  /* the nav's height, which misc.js keeps set (the review's sticky step list sits under it) */
@@ -911,13 +912,14 @@ a.who:hover { color: var(--fg); }
 .visions .md-editor > .p:last-of-type { margin-bottom: 0; }
 .visions .task { align-items: baseline; padding-bottom: 1.4em; }
 
-/* The chat (static/chat.js): ✻ at the window's bottom right, above the timer's pill when there is one; the window a
-   manual popover in that corner, so it stays above an overlay. Claude's words plain, yours muted on the right, each
+/* The chat (static/chat.js): Claude's mark at the window's bottom right, above the timer's pill when there is one,
+   left of a pinned drop panel; the window a manual popover in that corner, so it stays above an overlay. Claude's words plain, yours muted on the right, each
    change a link on a line of its own. */
 .chat-bubble { position: fixed; right: 14px; bottom: 14px; z-index: 6; width: 40px; height: 40px; min-width: 0; padding: 0;
-  border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--accent); font-size: 18px;  /* a glyph, as .asking's */
+  display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; background: var(--card); color: var(--claude);
   box-shadow: 0 4px 16px rgb(0 0 0 / .12); }
 body:has(> .running-timer) .chat-bubble { bottom: 64px; }
+.pinned-panel body:has(.drop-panel) :is(.chat-bubble, .chat[popover]) { right: calc(min(280px, 45vw) + 14px); }
 .chat[popover] { inset: auto 14px 14px auto; margin: 0; width: min(26rem, calc(100vw - 28px)); height: min(34rem, calc(100vh - 28px));
   display: none; flex-direction: column; padding: 0; background: var(--bg); color: var(--fg); border: 1px solid var(--line);
   border-radius: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .18); }
