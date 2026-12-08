@@ -6,3 +6,5 @@ server.log
 dev.db*
 .claude/worktrees/
 review-summary.json*
+chat.json
+.chat-*.tmp

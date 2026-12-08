@@ -1,3 +1,4 @@
+import copy
 import json
 import re
 import sys
@@ -44,22 +45,43 @@ def offline(monkeypatch):
 class FakeAI:
     """Stands in for anthropic.Anthropic: `messages.create()` records its arguments in `calls` and answers with
     `answer` as the JSON text of a response (after a thinking block, as the real one's), raises `error` if set, or
-    stops with `stop_reason`; `options` holds a call's own settings (with_options())."""
+    stops with `stop_reason`; `options` holds a call's own settings (with_options()). For the chat, reply() queues
+    responses, each answered once in turn before `answer` (a copy of each call's arguments is recorded, since the chat
+    goes on growing its messages)."""
 
     def __init__(self):
         self.answer, self.calls, self.error, self.stop_reason, self.options = {}, [], None, "end_turn", {}
+        self.replies = []
         self.messages = self
 
     def with_options(self, **options):
         self.options = options
         return self
 
+    def reply(self, *blocks):
+        """Queue a response made of these blocks (said(), use()): it asks for tools if one of them is a tool use."""
+        uses = any(b.type == "tool_use" for b in blocks)
+        self.replies.append(SimpleNamespace(stop_reason="tool_use" if uses else "end_turn",
+                                            content=[SimpleNamespace(type="thinking", thinking=""), *blocks]))
+
     def create(self, **kwargs):
-        self.calls.append(kwargs)
+        self.calls.append(copy.deepcopy(kwargs))
         if self.error:
             raise self.error
+        if self.replies:
+            return self.replies.pop(0)
         return SimpleNamespace(stop_reason=self.stop_reason, content=[
             SimpleNamespace(type="thinking", thinking=""), SimpleNamespace(type="text", text=json.dumps(self.answer))])
+
+
+def said(text):
+    """A text block of a chat response (FakeAI.reply())."""
+    return SimpleNamespace(type="text", text=text)
+
+
+def use(tool, ref="t1", /, **input):
+    """A tool use block of a chat response (FakeAI.reply()), `ref` its id."""
+    return SimpleNamespace(type="tool_use", id=ref, name=tool, input=input)
 
 
 @pytest.fixture

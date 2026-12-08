@@ -14,7 +14,7 @@ from werkzeug.serving import make_server
 import db
 from app import app
 from gtd.core import local_input
-from conftest import NOW, TODAY, seed, someday
+from conftest import NOW, TODAY, said, seed, someday, use
 
 pytestmark = pytest.mark.browser
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -2639,3 +2639,43 @@ def test_titles_read_on_a_phone(browser, live, conn):
                                       "els => els.map(e => getComputedStyle(e).borderTopColor)")
     assert len(borders) == 2 and "rgba(0, 0, 0, 0)" not in borders, borders
     pg.close()
+
+
+def test_chat_changes_the_data_and_the_page_shows_it(page, live, conn, fake_ai):
+    """The chat bubble: a turn streams in, the page reloads to show the change, and the chat stays open as it was; over
+    an overlay, the chat stays above it and usable, and the overlay's record shows the change."""
+    fake_ai.reply(use("add_task", title="chatted task"))
+    fake_ai.reply(said("Added it."))
+    page.goto(live + "/inbox")
+    page.click(".chat-bubble")
+    box, log = page.locator(".chat textarea"), page.locator(".chat .log li")
+    expect(box).to_be_focused()
+    box.fill("add chatted task")
+    page.evaluate("window.mark = 1")
+    box.press("Enter")
+    page.locator("main li.task", has_text="chatted task").wait_for()
+    assert page.evaluate("window.mark") is None  # the page reloaded to show it
+    expect(log).to_have_text(["add chatted task", "Added “chatted task” to the inbox", "Added it."])
+    expect(box).to_be_focused()
+    expect(page.locator(".chat-bubble")).to_be_hidden()
+    assert log.nth(1).locator("a").get_attribute("href") == f"/tasks/{db.inbox_tasks(conn)[0]['id']}"
+
+    page.locator("main li.task", has_text="inbox item").locator("a.title").click()
+    title = page.frame_locator("dialog.overlay[open] iframe").locator("input[name=title]")
+    expect(title).to_have_value("inbox item")
+    fake_ai.reply(use("update_task", id=1, title="renamed item"))
+    fake_ai.reply(said(""))
+    box.click()  # above the overlay, not inert behind it
+    box.fill("call this renamed item")
+    box.press("Enter")
+    expect(title).to_have_value("renamed item")  # the overlay's frame reloaded
+    assert "; page /inbox; open /tasks/1]\ncall this renamed item" in fake_ai.calls[-2]["messages"][-1]["content"]
+    page.locator("dialog.overlay[open] .close").click()
+    page.locator("main li.task", has_text="renamed item").wait_for()  # and the page under it, once it closed
+
+    page.click(".chat .chat-new")
+    expect(log).to_have_count(0)
+    page.keyboard.press("Escape")
+    expect(page.locator(".chat-bubble")).to_be_visible()
+    page.reload()
+    expect(page.locator(".chat")).to_be_hidden()  # closed stays closed

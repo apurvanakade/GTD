@@ -15,3 +15,4 @@ import './filter.js';
 import './overlays.js';
 import './notes.js';
 import './autosave.js';
+import './chat.js';

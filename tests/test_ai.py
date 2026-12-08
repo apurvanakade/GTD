@@ -2,6 +2,7 @@ import json
 import logging
 import re
 import threading
+import time
 from datetime import datetime, timedelta
 
 import pytest
@@ -10,7 +11,7 @@ import ai
 import db
 import gtd.smart_add
 from app import app
-from conftest import FETCH, TODAY, local, seed
+from conftest import FETCH, TODAY, local, said as says, seed, use
 
 
 READ = {"title": "", "category": "", "due": "", "recur": "", "remind": "", "contexts": [], "list": "", "project": "",
@@ -36,13 +37,14 @@ def read(client, id):
 
 
 def test_without_a_key_nothing_is_read_and_nothing_asks(client, conn):
-    """Smart add and the review summary are both off: the app works as without them."""
+    """Smart add, the review summary and the chat are all off: the app works as without them."""
     seed(conn)
     id, asked = added(client, conn, "pay rent on the first of every month")
     assert asked is None and read(client, id) == NOTHING
     client.post("/capture", data={"title": "call mum tomorrow"}, headers={"Referer": "/inbox"})
     html = client.get("/inbox").get_data(as_text=True)
-    assert "data-read" not in html
+    assert "data-read" not in html and "chat-bubble" not in html
+    assert client.post("/chat", data={"text": "add milk"}).status_code == 400
     assert "review-summary" not in client.get("/review").get_data(as_text=True)
     assert client.post("/review/summary").status_code == 204
 
@@ -343,4 +345,178 @@ def test_the_summary_is_written_through_a_temp_file_of_its_own(client, conn, fak
     assert client.post("/review/summary").status_code == 200
     assert json.loads((tmp_path / "review-summary.json").read_text())["headline"] == "A week."
     assert sorted(p.name for p in tmp_path.iterdir() if "summary" in p.name) == ["review-summary.json", "review-summary.json.tmp"]
+
+
+def chat(client, text, **form):
+    """One chat turn: its events, as the stream gives them."""
+    r = client.post("/chat", data={"text": text, **form})
+    assert r.status_code == 200 and r.mimetype == "application/x-ndjson"
+    return [json.loads(line) for line in r.get_data(as_text=True).splitlines()]
+
+
+def told(call):
+    """The tool results the last message of a call to Claude carries: {tool_use_id: (content, is_error)}."""
+    return {b["tool_use_id"]: (b["content"], b.get("is_error", False)) for b in call["messages"][-1]["content"]}
+
+
+def test_chat(client, conn, fake_ai, tmp_path):
+    """The chat bubble: Claude reads with SQL and changes the data through db's functions, so the app's rules hold;
+    the conversation goes on across turns until New chat or until it's stale."""
+    s = seed(conn)
+    assert 'class="chat-bubble' in client.get("/inbox").get_data(as_text=True)
+    garden = conn.execute("SELECT max(id) FROM projects").fetchone()[0] + 1
+    fake_ai.reply(use("query", sql="SELECT id, title FROM projects WHERE title = 'Kitchen'"))
+    fake_ai.reply(use("add_task", "a", title="buy grout", where="project", project_id=1, due="friday", contexts=["shop"]),
+                  use("set_task_state", "b", id=5, action="complete"),  # vacuum, weekly
+                  use("add_project", "c", title="Garden", outcome="Lawn reseeded"))
+    fake_ai.reply(says("All three done."))
+    asked = "add buy grout to the kitchen for friday @shop, tick off vacuum, new project Garden"
+    events = chat(client, asked, page="/next", open="/tasks/2")
+    grout = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "buy grout")
+    assert events == [
+        {"type": "change", "text": "Added “buy grout” to Kitchen", "href": f"/tasks/{grout}"},
+        {"type": "change", "text": "Done “vacuum”", "href": "/tasks/5"},
+        {"type": "change", "text": "Added project “Garden”", "href": f"/projects/{garden}"},
+        {"type": "text", "text": "All three done."},
+        {"type": "done", "changed": True}]
+    t = db.get_task(conn, grout)
+    assert (t["step"], t["due_date"], t["contexts"]) == ("later", "2026-10-23", "shop")  # a new step is later: next is a choice
+    assert db.get_task(conn, 5)["state"] == "done"
+    assert [x["due_date"] for x in db.open_tasks(conn) if x["title"] == "vacuum"] == ["2026-10-29"]  # its next instance
+    assert db.get_project(conn, garden)["outcome"] == "Lawn reseeded"
+    first = fake_ai.calls[0]
+    assert first["model"] == ai.CHAT_MODEL == "claude-haiku-5-5" and fake_ai.options == {"timeout": ai.CHAT_TIMEOUT}
+    [message] = first["messages"]
+    assert re.fullmatch(r"\[Thu 2026-10-22 \d\d:\d\d; page /next; open /tasks/2\]\n" + asked, message["content"])
+    assert "CREATE TABLE IF NOT EXISTS tasks" in first["system"][0]["text"] and first["cache_control"] == {"type": "ephemeral"}
+    assert {x["name"] for x in first["tools"]} >= {"query", "add_task", "update_task", "set_task_state"}
+    assert told(fake_ai.calls[1]) == {"t1": ('[{"id": 1, "title": "Kitchen"}]', False)}
+    assert set(told(fake_ai.calls[2])) == {"a", "b", "c"}  # every result of one response in one message
+
+    # The next turn goes on from the last. Reading never writes; a waiting task doesn't repeat; a bad date is Claude's to fix.
+    fake_ai.reply(use("query", sql="UPDATE tasks SET title = 'x'"), use("query", "t2", sql=f"ATTACH '{tmp_path}/x.db' AS x"))
+    fake_ai.reply(use("update_task", id=grout, where="waiting", recur="weekly"),
+                  use("update_task", "t2", id=grout, due="someday soon"), use("update_task", "t3", id=999, title="x"))
+    fake_ai.reply(says("I couldn't."))
+    assert chat(client, "now make it weekly") == [{"type": "text", "text": "I couldn't."}, {"type": "done", "changed": False}]
+    assert len(fake_ai.calls[3]["messages"]) == 7  # turn one's six, and this one
+    errors = told(fake_ai.calls[4])
+    assert all(bad for _, bad in errors.values()) and "not authorized" in errors["t1"][0] and "not authorized" in errors["t2"][0]
+    assert told(fake_ai.calls[5]) == {"t1": ("A waiting or someday task doesn't repeat.", True),
+                                      "t2": ("Unreadable date 'someday soon'.", True), "t3": ("No task 999.", True)}
+    assert "x" not in {t["title"] for t in db.open_tasks(conn)} and db.get_task(conn, grout)["step"] == "later"
+    assert not (tmp_path / "x.db").exists()
+
+    # Filing: to H0 waiting keeps its date; back to the inbox drops all but title, category and notes; to Reference.
+    fake_ai.reply(use("update_task", id=grout, where="waiting"))
+    fake_ai.reply(says(""))
+    chat(client, "I'm waiting on it")
+    t = db.get_task(conn, grout)
+    assert (t["project_id"], t["ground"], t["step"], t["due_date"]) == (None, 1, "waiting", "2026-10-23")
+    fake_ai.reply(use("update_task", id=grout, where="inbox", category="Home"), use("update_task", "t2", id=1, where="reference"))
+    fake_ai.reply(says(""))
+    events = chat(client, "back to the inbox, and the inbox item is reference")
+    t = db.get_task(conn, grout)
+    assert (t["inbox"], t["due_date"], t["contexts"], t["label"]) == (1, None, None, "Home: buy grout")
+    assert db.get_task(conn, 1) is None and events[1]["text"] == "Filed “inbox item” to Reference"
+
+    # Horizons: a goal serving Home, Work's balance and vision line, a project under the goal; each level's own fields,
+    # an H0 task alone hanging under one, purpose kept.
+    fake_ai.reply(use("add_horizon", "a", level="goal", title="Grow food", outcome="A bed of greens", serves=s["area"]),
+                  use("update_horizon", "b", id=s["work"], balance=-2, vision="Calm weeks"),
+                  use("update_horizon", "c", id=s["goal"], vision="x"), use("update_task", "d", id=3, serves=s["goal"]),
+                  use("delete_horizon", "e", id=db.horizons(conn)["purpose"][0]["id"]))
+    fake_ai.reply(says(""))
+    events = chat(client, "a goal to grow food under Home; Work gets too little attention")
+    grow = next(g["id"] for g in db.horizons(conn)["goal"] if g["title"] == "Grow food")
+    assert [e.get("text") for e in events] == ["Added goal “Grow food”", "Changed area “Work”", None]
+    assert events[0]["href"] == f"/horizons/{grow}"
+    g, w = db.get_horizon(conn, grow), db.get_horizon(conn, s["work"])
+    assert (g["area_id"], g["outcome"], w["balance"], w["vision"]) == (s["area"], "A bed of greens", -2, "Calm weeks")
+    errors = told(fake_ai.calls[-1])
+    assert errors["c"] == ("A goal has no vision.", True) and errors["d"] == ("task 3 is not an H0 task", True)
+    assert errors["e"] == ("The purpose can't be deleted.", True)
+    vacuum = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "vacuum")  # the next instance, serving Home too
+    serves = lambda: conn.execute("SELECT area_id FROM task_areas WHERE task_id = ?", (vacuum,)).fetchone()
+    assert serves()[0] == s["area"]
+    fake_ai.reply(use("update_project", id=s["stalled"], serves=grow), use("update_task", "t2", id=vacuum, serves=None))
+    fake_ai.reply(says(""))
+    chat(client, "Stalled serves the new goal; vacuum serves nothing")
+    assert conn.execute("SELECT horizon_id FROM project_horizons WHERE project_id = ?", (s["stalled"],)).fetchone()[0] == grow
+    assert serves() is None
+
+    # Contexts: a rename onto another's name merges; a delete; a name that can't be one.
+    ids = {x["name"]: x["id"] for x in db.contexts(conn)}
+    fake_ai.reply(use("update_context", id=ids["errands"], name="@morning"), use("delete_context", "t2", id=ids["gone"]),
+                  use("update_context", "t3", id=ids["morning"], name="two words"))
+    fake_ai.reply(says(""))
+    events = chat(client, "fold errands into morning, drop gone")
+    assert events[:2] == [{"type": "change", "text": "Merged @errands into @morning", "href": None},
+                          {"type": "change", "text": "Deleted @gone", "href": None}]
+    assert [x["name"] for x in db.contexts(conn)] == ["shop", "morning"] and "two words" in told(fake_ai.calls[-1])["t3"][0]
+    assert db.get_task(conn, vacuum)["contexts"] == "morning"
+
+    # The timer: stop what's running, nothing to stop, start another; an entry's times (local), never ahead or reversed.
+    measure = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "measure wall")
+    fake_ai.reply(use("timer", action="stop"), use("timer", "t2", action="stop"),
+                  use("timer", "t3", action="start", task_id=measure),
+                  use("update_time_entry", "t4", id=1, start="2026-10-21 09:00"),
+                  use("update_time_entry", "t5", id=1, end="2026-10-25 09:00"),
+                  use("update_time_entry", "t6", id=1, end="2026-10-20 09:00"), use("delete_time_entry", "t7", id=2))
+    fake_ai.reply(says(""))
+    events = chat(client, "stop the timer, time measuring the wall, fix yesterday's entry")
+    assert [e["text"] for e in events if e["type"] == "change"] == [
+        "Stopped the timer on “call mum”", "Started the timer on “measure wall”", "Changed a time entry of “buy tiles”",
+        "Deleted a time entry of “call mum”"]
+    assert db.timer_running(conn)["task_id"] == measure and db.get_entry(conn, 2) is None
+    assert db.get_entry(conn, 1)["start_time"] == db.iso(datetime(2026, 10, 21, 9, 0).astimezone())
+    errors = told(fake_ai.calls[-1])
+    assert errors["t2"] == ("The timer isn't running.", True) and errors["t5"] == ("2026-10-25 09:00 is in the future.", True)
+    assert errors["t6"] == ("The end is before the start.", True)
+
+    # Moves: in a task list, among a project's steps, the projects, the areas, the contexts.
+    mail = next(t["id"] for t in db.open_tasks(conn) if t["title"] == "sort mail")
+    fake_ai.reply(use("move", kind="task", id=mail, to="after", other_id=measure),
+                  use("move", "t2", kind="project", id=s["stalled"], to="top"),
+                  use("move", "t3", kind="area", id=s["work"], to="before", other_id=s["area"]),
+                  use("move", "t4", kind="step", id=4, to="bottom"),
+                  use("move", "t5", kind="task", id=3, to="top"), use("move", "t6", kind="project", id=1, to="before"))
+    fake_ai.reply(says(""))
+    events = chat(client, "sort mail after measure wall, Stalled first, Work above Home, Bob's quote last")
+    assert [e["text"] for e in events if e["type"] == "change"] == [
+        "Moved “Home: sort mail” after “measure wall”", "Moved “Stalled” to the top", "Moved “Work” before “Home”",
+        "Moved “quote from Bob” to the bottom"]
+    nexts = [t["id"] for t in db.next_list(conn)]
+    assert nexts.index(mail) == nexts.index(measure) + 1
+    assert db.open_projects(conn)[0]["id"] == s["stalled"]
+    assert [h["id"] for h in db.horizons(conn)["area"]] == [s["work"], s["area"]]
+    assert [t["id"] for t in db.project_tasks(conn, s["active"])][-1] == 4
+    errors = told(fake_ai.calls[-1])
+    assert "use kind=step" in errors["t5"][0] and errors["t6"] == ("before needs other_id.", True)
+
+    # A failed call: nothing of the turn is kept, so the conversation stays valid.
+    kept = json.loads((tmp_path / "chat.json").read_text())["messages"]
+    fake_ai.error = TimeoutError("slow")
+    assert chat(client, "hello")[0] == {"type": "error", "text": "Claude couldn't be reached. Nothing more was changed."}
+    assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
+    fake_ai.error = None
+    # Cut off asking for a tool, or the page left mid-turn: no tool use is kept without its result.
+    fake_ai.reply(use("add_task", title="half", where="inbox"))
+    fake_ai.replies[-1].stop_reason = "max_tokens"
+    assert chat(client, "add half")[-2] == {"type": "error", "text": "Claude stopped (max_tokens)."}
+    assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
+    fake_ai.reply(use("add_task", title="left", where="inbox"))
+    fake_ai.reply(says("Added."))
+    r = client.post("/chat", data={"text": "add left"}, buffered=False)
+    assert json.loads(next(iter(r.response)))["type"] == "change"
+    r.close()
+    assert json.loads((tmp_path / "chat.json").read_text())["messages"] == kept
+    fake_ai.replies.clear()
+
+    # Untouched for over an hour: a new conversation.
+    (tmp_path / "chat.json").write_text(json.dumps({"messages": kept, "used": time.time() - 7200}))
+    fake_ai.reply(says("Hi."))
+    assert chat(client, "hello")[0] == {"type": "fresh"} and len(fake_ai.calls[-1]["messages"]) == 1
+    # New chat forgets it.
+    assert client.post("/chat/new").status_code == 204 and not (tmp_path / "chat.json").exists()
 
