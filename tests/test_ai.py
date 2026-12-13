@@ -170,8 +170,9 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
     r = client.post("/capture", data={"title": "pay rent on the 1st for the kitchen"})
     assert r.status_code == 302 and len(threads) == 1 and len(fake_ai.calls) == 1
     t = db.get_task(conn, max(t["id"] for t in db.open_tasks(conn)))
-    # Read as an add form's would be; where it goes is only a suggestion, and nobody is there to take it: dropped.
+    # Read as an add form's would be; where it goes is only a suggestion, kept on its row for the next page.
     assert (t["title"], t["due_date"], t["inbox"]) == ("pay rent", "2026-11-01", 1)
+    assert "→ Kitchen" in client.get("/inbox").get_data(as_text=True)
     assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # no page asks again
     # Only a title smart add reads (readable()): one marked by hand is read by its marks.
     client.post("/capture", data={"title": "pay rent ^nov 1"})
@@ -520,3 +521,40 @@ def test_chat(client, conn, fake_ai, tmp_path):
     # New chat forgets it.
     assert client.post("/chat/new").status_code == 204 and not (tmp_path / "chat.json").exists()
 
+
+
+def test_a_suggestion_stays_on_its_row_until_answered(client, conn, fake_ai):
+    """Saved with the task, so every page and device shows it; dismissing, filing or closing the task spends it."""
+    seed(conn)
+    fake_ai.answer = READ | {"title": "grout colour", "list": "project", "project": "Kitchen", "reason": "tiles"}
+
+    def suggested(line="grout colour"):
+        id, _ = added(client, conn, line)
+        read(client, id)
+        return id
+
+    def chip(id, path="/inbox"):
+        html = client.get(path).get_data(as_text=True)
+        row = re.search(rf'<li class="task[^>]*data-id="{id}".*?</li>', html, re.S)
+        return row and 'class="suggestion"' in row[0] and row[0]
+
+    id = suggested()
+    assert 'data-to="1"' in chip(id) and 'title="tiles"' in chip(id) and "→ Kitchen" in chip(id)
+    db.update_project(conn, 1, title="Bathroom")
+    assert "→ Bathroom" in chip(id)  # the place's name as it is now
+    db.update_project(conn, 1, title="Kitchen")
+    db.update_task(conn, id, title="grout color")  # not a move: it stays
+    assert chip(id)
+    assert client.post(f"/tasks/{id}/unsuggest", headers=FETCH).status_code == 204
+    assert not chip(id)
+    for spend in (lambda i: client.post("/tasks/move", data={"id": i, "project_id": "someday"}, headers=FETCH),
+                  lambda i: client.post(f"/tasks/{i}/complete"),
+                  lambda i: client.post(f"/tasks/{i}/delete")):
+        id = suggested()
+        spend(id)
+        assert not conn.execute("SELECT 1 FROM task_suggestions WHERE task_id = ?", (id,)).fetchone()
+    id = suggested()
+    db.close_project(conn, 1, "done")
+    assert not chip(id)  # a closed project is no place to file
+    fake_ai.answer = READ | {"title": "wifi code", "list": "reference"}
+    assert 'data-to="reference"' in chip(suggested("wifi code"))

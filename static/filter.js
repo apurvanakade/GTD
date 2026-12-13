@@ -1,5 +1,5 @@
 import {freshPage, post, postFetch, toast} from './net.js';
-import {restoreBands, showSuggested} from './lists.js';
+import {restoreBands} from './lists.js';
 import {markReading} from './smartadd.js';
 import {typing} from './keys.js';
 import {contextName, sameName} from './fields.js';
@@ -13,7 +13,7 @@ import {contextName, sameName} from './fields.js';
   if (!dialog) return;  // in a frame
   const list = dialog.querySelector('.context-list'), showAll = dialog.querySelector('h3 .ctx-clear');
   // Elsewhere than a filtered page the cookie is enough. Row events are delegated, so the new rows need no wiring; what
-  // the JS adds to rows (smart add's suggestions and `.reading`) is put back. Of several quick ticks the latest is
+  // the JS adds to rows (`.reading`) is put back. Of several quick ticks the latest is
   // drawn (freshPage()). A failed fetch reloads, so the screen never shows the wrong filter.
   const applyFilter = async () => {
     if (!document.querySelector('[data-filtered]')) return;
@@ -21,7 +21,6 @@ import {contextName, sameName} from './fields.js';
       const fresh = (await freshPage()).querySelectorAll('[data-filtered]');
       document.querySelectorAll('[data-filtered]').forEach((el, i) => { el.innerHTML = fresh[i].innerHTML; });
       restoreBands();
-      showSuggested();
       markReading();
     } catch { location.reload(); }
   };

@@ -176,7 +176,11 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     assert (t["label"], t["due_date"], t["recur"], t["contexts"], t["project_id"]) == ("Home: pay rent", "2026-11-01", "monthly", "errands", None)
     assert page.evaluate("window.mark") == 1 and title.input_value() == "the next one"  # only the row was redrawn
     assert len(fake_ai.calls) == 1
-    page.reload()  # the suggestion is kept until taken or turned down; the task isn't read again
+    other = page.context.browser.new_page()  # saved with the task: another browser shows it too
+    other.goto(live + "/inbox")
+    other.locator("main li.task", has_text="pay rent").locator("button.suggestion", has_text="→ Kitchen").wait_for()
+    other.close()
+    page.reload()  # kept until taken or turned down; the task isn't read again
     row.locator("button.suggestion").wait_for()
     row.locator("button.unsuggest").click()
     assert not row.locator(".suggested").count()
@@ -204,8 +208,7 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     menu.locator(".file-target[data-project='someday']").click()
     page.locator("main li.task", has_text="fix the gate").wait_for(state="detached")
     assert any(t["title"] == "fix the gate" for t in db.tasks_with_step(conn, "someday"))
-    # Filed another way (the File to menu) or ticked off, its suggestion is spent; a closed task's row offers none.
-    kept = "Object.keys(JSON.parse(sessionStorage.getItem('gtd-suggested')) || {})"
+    # Filed another way (the File to menu) its suggestion is spent; ticked off, it leaves the row at once.
     fake_ai.answer = read | {"title": "x", "list": "project", "project": "Kitchen"}
     ids = []
     for line in ("paint the shed for the kitchen", "sweep the porch for the kitchen"):
@@ -222,12 +225,18 @@ def test_smart_add_adds_at_once_then_reads_the_task(page, live, conn, fake_ai):
     row = page.locator(f"main li.task[data-id='{ids[1]}']")
     row.locator("form.done button").click()
     row.locator(".check").wait_for()
-    assert not row.locator(".suggested").count() and not set(ids) & set(page.evaluate(kept))
-    page.evaluate(f"sessionStorage.setItem('gtd-suggested', JSON.stringify({{{ids[1]}: {{to: '1', place: 'Kitchen'}}}}))")
-    page.goto(live + "/done")
-    page.locator(f"main li.task[data-id='{ids[1]}']").wait_for()
-    assert not page.locator(f"main li.task[data-id='{ids[1]}'] .suggested").count()
+    assert not row.locator(".suggested").count()
     page.goto(live + "/inbox")
+    # Left before the answer comes: the suggestion is still on the row the next time.
+    answer.clear()
+    title.fill("oil the hinges for the kitchen")
+    title.press("Enter")
+    page.wait_for_selector("main li.task.reading >> text=oil the hinges")
+    page.goto(live + "/projects")
+    answer.set()
+    page.wait_for_timeout(500)
+    page.goto(live + "/inbox")
+    page.locator("main li.task", has_text="oil the hinges").locator("button.suggestion").wait_for()
     # Nothing to read out, or no answer: it stays as typed.
     fake_ai.answer = read | {"title": "call mum"}
     title.fill("call mum")
@@ -2263,7 +2272,7 @@ def contexts_row(page, name):
 def test_the_context_menu_filters_with_the_list_in_view(page, live, conn, fake_ai):
     page.goto(live + "/next")
     wall = row(page, "measure wall").get_attribute("data-id")
-    page.evaluate(f"sessionStorage.setItem('gtd-suggested', JSON.stringify({{{wall}: {{to: '1', place: 'Kitchen'}}}}))")
+    db.suggest_place(conn, int(wall), "1")
     page.reload()
     page.evaluate("window.stay = 1")
     menu = page.locator(".ctx-menu")

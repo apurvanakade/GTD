@@ -180,6 +180,15 @@ CREATE TABLE IF NOT EXISTS repeat_spawns (
   done_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
   next_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL
 );
+-- Where smart add thinks a task might go, offered on its row until answered: a project, or a list (gtd/forms.py's
+-- TARGETS). Gone once dismissed, or the task is moved or closed (db.tasks).
+CREATE TABLE IF NOT EXISTS task_suggestions (
+  task_id INTEGER PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+  project_id INTEGER REFERENCES projects(id) ON DELETE CASCADE,
+  list TEXT CHECK (list IN ('h0', 'waiting', 'someday', 'reference')),
+  reason TEXT NOT NULL DEFAULT '',
+  CHECK ((project_id IS NULL) != (list IS NULL))
+);
 CREATE UNIQUE INDEX IF NOT EXISTS time_entries_one_running ON time_entries((end_time IS NULL)) WHERE end_time IS NULL;
 """
 # Stored in the file's user_version once SCHEMA has run on it, so a connection skips it until SCHEMA changes.

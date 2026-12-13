@@ -196,7 +196,7 @@ def seed(c):
     waiting = db.add_project(c, "Waiting proj")  # moved only by a waiting-for
     db.set_project_outcome(c, waiting, "permit granted")
     done = db.add_project(c, "Done proj")  # marked done once its step is
-    db.add_task(c, "inbox item", notes="from email")
+    db.suggest_place(c, db.add_task(c, "inbox item", notes="from email"), active, "for the kitchen")
     db.add_task(c, "buy tiles", step="next", project_id=active, due_date="2026-10-01")
     db.add_task(c, "lay tiles", step="later", project_id=active)
     db.add_task(c, "quote from Bob", step="waiting", project_id=active, due_date="2026-10-22",

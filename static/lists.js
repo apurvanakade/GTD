@@ -31,7 +31,6 @@ export async function fileTasks(url, rows, data = {}, reload = moveReloads(data)
   if (reload) form.set('reload', '1');
   const r = await post(url, form);
   if (!r) return;
-  ids.forEach(id => keepSuggested(id));  // filed (or done): smart add's suggestion is spent
   if (reload) return keepPeeks(), location.reload();  // the Projects tab's fold-outs stay open
   const now = [...document.querySelectorAll('main ul.tasks:not([data-projects-list]) > li.task[data-id]')]
     .filter(li => ids.includes(li.dataset.id));
@@ -41,40 +40,15 @@ export async function fileTasks(url, rows, data = {}, reload = moveReloads(data)
   refreshNav();
   if (r.status !== 204) try { toast((await r.json()).flashes); } catch {}  // saved: only a message is lost
 }
-// Smart add's suggestion on a task row, beside its title: "→ Kitchen" (why, as its tooltip), which one click accepts,
-// filing the row as a drop there does, and × which turns it down. Nothing moves until a click. Kept for this tab
-// (sessionStorage) until taken, turned down, or the row is filed another way (fileTasks(): a drag or the File to
-// menu; a nav tab) or ticked off.
-const SUGGESTED = 'gtd-suggested';  // {task id: {to, place, reason}}
-const suggested = () => { try { return JSON.parse(sessionStorage.getItem(SUGGESTED)) || {}; } catch { return {}; } };
-export function keepSuggested(id, s) {
-  const all = suggested();
-  if (s) all[id] = s; else delete all[id];
-  try { sessionStorage.setItem(SUGGESTED, JSON.stringify(all)); } catch {}
-}
-function suggest(name, s) {
-  const box = Object.assign(document.createElement('span'), {className: 'suggested'});
-  const chip = Object.assign(document.createElement('button'), {type: 'button', className: 'suggestion',
-    title: s.reason || '', textContent: `→ ${s.place}`});
-  chip.dataset.to = s.to;
-  box.append(chip, Object.assign(document.createElement('button'), {type: 'button', className: 'icon unsuggest',
-    title: 'No', ariaLabel: 'Turn the suggestion down', textContent: '×'}));
-  name.append(' ', box);
-}
-// Its suggestions still open, on every open row of theirs the page shows (once each); a closed task's row
-// (Done's, `.check`) offers none.
-export function showSuggested() {
-  for (const [id, s] of Object.entries(suggested()))
-    document.querySelectorAll(`li.task[data-id="${id}"]:not(:has(> .check)) .name`).forEach(name => { if (!name.querySelector('.suggested')) suggest(name, s); });
-}
-showSuggested();
+// Smart add's suggestion on a task row, beside its title (row() in _task.html): "→ Kitchen" (why, as its tooltip),
+// which one click accepts, filing the row as a drop there does, and × which turns it down. Nothing moves until a click.
 document.addEventListener('click', e => {
   const chip = e.target.closest?.('button.suggestion'), no = e.target.closest?.('button.unsuggest');
   const li = (chip || no)?.closest('li.task');
   if (!li) return;
-  keepSuggested(li.dataset.id);
-  if (no) return document.querySelectorAll(`li.task[data-id="${li.dataset.id}"] .suggested`).forEach(s => s.remove());
-  fileTasks('/tasks/move', [li], {project_id: chip.dataset.to});
+  if (chip) return fileTasks('/tasks/move', [li], {project_id: chip.dataset.to});
+  document.querySelectorAll(`li.task[data-id="${li.dataset.id}"] .suggested`).forEach(s => s.remove());
+  post(`/tasks/${li.dataset.id}/unsuggest`);
 });
 // Done's and Someday's bands: remember which you opened or folded, per page. Only a click is saved: a band that starts open fires
 // 'toggle' too, which would freeze today's default.
@@ -256,7 +230,6 @@ document.addEventListener('submit', async e => {
   f.querySelector('button').disabled = true;  // a second click while it's on its way does nothing
   if (!await post(f.action)) return;
   const li = f.closest('li');
-  keepSuggested(li.dataset.id);  // done: smart add's suggestion is spent
   li.querySelectorAll('.suggested').forEach(s => s.remove());
   li.classList.add('gone');
   li.draggable = false;

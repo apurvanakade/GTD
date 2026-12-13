@@ -98,7 +98,7 @@ def readable(line):
 def apply_reading(c, id):
     """Read open task `id`'s title in plain words (understand()) and set what it says on the task: its due date, repeat,
     reminder, category and contexts, the title losing those words. Where it might go (a project, Next, Waiting,
-    Someday, Reference) is never acted on: it is returned as a `suggestion` {to, place, reason} (`to` a target of
+    Someday, Reference) is never acted on: it is kept for the task's row (db.suggest_place()) and returned as a `suggestion` {to, place, reason} (`to` a target of
     task_move()), unless the task is there already.
     Nothing typed is lost: all it read is set or none of it is. A due date, repeat or reminder read replaces the task's
     own, as a title mark wins over its box; a category the task has otherwise, a repeat on a waiting or someday task,
@@ -147,6 +147,7 @@ def apply_reading(c, id):
                 there = not t["inbox"] and not t["project_id"] and t["step"] == TARGETS[to].step
             if not there:
                 suggestion = s
+                db.suggest_place(c, id, s["to"], s["reason"])
     if not (fields or more or suggestion):
         return None
     return {"before": before, "after": t, "changed": bool(fields or more), "suggestion": suggestion}
@@ -179,7 +180,7 @@ def in_background(work):
 def read_later(id):
     """Smart add for a client that isn't the page's JS (Journal's plain POST /capture): read task `id` on a thread of
     its own (apply_reading()), with its own connection, as the reminder thread has, so the client never waits on
-    Claude. Nobody is on a page to take a suggestion, so where it says the task goes is dropped."""
+    Claude."""
     def work():
         try:
             c = db.connect(app.config.get("DB_PATH"))

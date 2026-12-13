@@ -194,6 +194,13 @@ def task_to_tab(tab):
     return dropped()
 
 
+@app.post("/tasks/<int:id>/unsuggest")
+def unsuggest(id):
+    """× on a row's suggestion: turned down for good."""
+    db.drop_suggestion(conn(), id)
+    return fetch_or_back()
+
+
 @app.post("/tasks/order")
 def tasks_order():
     """A task list's drag-and-drop (Inbox, Next, Waiting, Someday) sends its task ids in their new order."""
