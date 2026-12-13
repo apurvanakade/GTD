@@ -553,6 +553,11 @@ def test_a_suggestion_stays_on_its_row_until_answered(client, conn, fake_ai):
         id = suggested()
         spend(id)
         assert not conn.execute("SELECT 1 FROM task_suggestions WHERE task_id = ?", (id,)).fetchone()
+    step = db.add_task(conn, "tile samples", step="later", project_id=2)
+    db.suggest_place(conn, step, 1, "tiles")
+    db.close_project(conn, 2, "done")  # closes its steps too
+    db.revive_project(conn, 2)
+    assert not db.get_task(conn, step)["suggest_to"]
     id = suggested()
     db.close_project(conn, 1, "done")
     assert not chip(id)  # a closed project is no place to file
