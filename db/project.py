@@ -41,13 +41,15 @@ def delete_project(c, id):
 def close_project(c, id, state, steps=None, now=None):
     """Close a project, done or abandoned: it and its open steps (marked `steps`, else as the project) close together
     (one shared completed_at, to the millisecond so no step closed on its own matches, tells revive which steps it
-    took down), its timer is stopped and its time kept. Directly, not through complete_task(): a repeat spawns no
+    took down), its timer is stopped and its time kept, the steps' suggestions dropped. Directly, not through complete_task(): a repeat spawns no
     next one. It leaves every list and picker for Done."""
     p = get_project(c, id)
     if not p or p["state"] in CLOSED:
         return
     _stop_timer_on(c, "project_id", id, now)
     at = c.execute("SELECT strftime('%Y-%m-%d %H:%M:%f', 'now')").fetchone()[0]
+    c.execute("""DELETE FROM task_suggestions
+        WHERE task_id IN (SELECT id FROM tasks WHERE project_id = ? AND state = 'open')""", (id,))
     c.execute("UPDATE tasks SET state = ?, completed_at = ? WHERE project_id = ? AND state = 'open'",
               (steps or state, at, id))
     c.execute("UPDATE projects SET state = ?, completed_at = ?, position = NULL WHERE id = ?", (state, at, id))

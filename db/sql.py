@@ -7,12 +7,15 @@ INBOX = "t.state = 'open' AND t.project_id IS NULL AND NOT t.ground"
 LABEL = "coalesce(tk.name || ': ', '') || t.title"
 CATEGORY_JOIN = "LEFT JOIN task_categories tk ON tk.task_id = t.id"
 # `contexts`: its context names, space-separated, in their dragged order; NULL with none. `category`: NULL with none;
-# `label`: LABEL, what lists show (the task page edits title and category apart).
+# `label`: LABEL, what lists show (the task page edits title and category apart). `suggest_to`: where smart add suggests
+# it goes (an open project's id, or a list), NULL with none.
 TASK_COLS = f"""t.*, tk.name AS category, {LABEL} AS label, p.title AS project_title, p.state AS project_state, ({INBOX}) AS inbox,
   lp.position AS list_position, (SELECT group_concat(name, ' ') FROM (SELECT x.name FROM task_contexts tc
-    JOIN contexts x ON x.id = tc.context_id WHERE tc.task_id = t.id ORDER BY x.position)) AS contexts"""
+    JOIN contexts x ON x.id = tc.context_id WHERE tc.task_id = t.id ORDER BY x.position)) AS contexts,
+  coalesce(CAST(sp.id AS TEXT), sg.list) AS suggest_to, sp.title AS suggest_project, sg.reason AS suggest_reason"""
 TASK_FROM = f"""FROM tasks t LEFT JOIN projects p ON p.id = t.project_id LEFT JOIN list_positions lp ON lp.task_id = t.id
-  {CATEGORY_JOIN}"""
+  {CATEGORY_JOIN} LEFT JOIN task_suggestions sg ON sg.task_id = t.id
+  LEFT JOIN projects sp ON sp.id = sg.project_id AND sp.state = 'open'"""
 TASK_SELECT = f"SELECT {TASK_COLS} {TASK_FROM}"
 # The list an open task is in: inbox, next, waiting or someday (its step), or none (a later step, a closed task).
 LIST = "CASE WHEN t.state != 'open' OR t.step = 'later' THEN NULL ELSE coalesce(t.step, 'inbox') END"

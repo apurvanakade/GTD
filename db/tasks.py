@@ -40,8 +40,12 @@ def update_task(c, id, today=None, **fields):
     if fields.get("project_id") and fields["project_id"] != current["project_id"] and "position" not in fields:
         fields["position"] = _top(c, "tasks", "project_id = ?", fields["project_id"])  # filed: top of its project
     was = list_of(c, id)
+    place = ("project_id", "ground", "step")
     _update(c, "tasks", TASK_FIELDS, id, _fit_step(fields, current, today))
     _arrive(c, id, was)
+    moved = get_task(c, id)
+    if any(moved[k] != current[k] for k in place):
+        drop_suggestion(c, id)  # filed: the person has chosen
     if "remind_at" in fields and fields["remind_at"] != current["remind_at"]:
         c.execute("UPDATE tasks SET reminded_at = NULL WHERE id = ?", (id,))  # a new time is sent again
     if current["ground"]:
@@ -61,6 +65,19 @@ def send_to_inbox(c, id):
     for table in ("task_contexts", "task_areas", "task_reviews", "task_review_history"):
         c.execute(f"DELETE FROM {table} WHERE task_id = ?", (id,))
     return True
+
+
+@atomic
+def suggest_place(c, id, to, reason=""):
+    """Offer `to` (an open project's id, or a list: task_suggestions.list) on task `id`'s row."""
+    project_id, which = (int(to), None) if str(to).isdigit() else (None, to)
+    c.execute("INSERT OR REPLACE INTO task_suggestions (task_id, project_id, list, reason) VALUES (?, ?, ?, ?)",
+              (id, project_id, which, reason))
+
+
+@atomic
+def drop_suggestion(c, id):
+    c.execute("DELETE FROM task_suggestions WHERE task_id = ?", (id,))
 
 
 def list_of(c, id):
@@ -167,6 +184,7 @@ def abandon_task(c, id, now=None):
     if not c.execute("SELECT 1 FROM tasks WHERE id = ? AND state = 'open'", (id,)).fetchone():
         return
     _stop_timer_on(c, "task_id", id, now)
+    drop_suggestion(c, id)
     c.execute("UPDATE tasks SET state = 'abandoned', completed_at = datetime('now') WHERE id = ?", (id,))
 
 
@@ -208,6 +226,7 @@ def complete_task(c, id, today, now=None):
     if not c.execute("""UPDATE tasks SET state = 'done', completed_at = datetime('now')
             WHERE id = ? AND state = 'open'""", (id,)).rowcount:
         return None  # finished meanwhile (a second tap, the phone's Done button): one next instance only
+    drop_suggestion(c, id)
     new_id = None
     if recur.parse(t["recur"]):
         due = date.fromisoformat(t["due_date"]) if t["due_date"] else None

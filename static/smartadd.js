@@ -1,11 +1,11 @@
 import {asking, freshPage, postFetch, refreshNav, toast} from './net.js';
-import {bandsOf, keepSuggested, recount, showSuggested} from './lists.js';
+import {bandsOf, recount} from './lists.js';
 
 // Smart add (with an API key only). A task is added at once, as typed; then /tasks/<id>/read reads its title in
 // plain words ("pay rent on the 1st every month") and sets what it says on the task: dates, repeat, reminder,
 // category, contexts. Its row is then redrawn in place from the page as it now is (nothing else on the page
 // changes: a line being typed stays), or taken away if the page no longer lists it (a Next task that got a date),
-// with a word on where it went. Where the title says the task goes is only suggested, on its row (suggest(), lists.js).
+// with a word on where it went. Where the title says the task goes is only suggested, saved and drawn on its row (row() in _task.html).
 // Asked for the tasks the page names (body[data-read]: added by a form that reloaded it) and by the forms that
 // add in the background (the capture dialog, the popup). keepalive: the answer is set even if the page is left.
 // On the calendar's grid (month and weeks), where a task is an `a.ev` in its day, not a row, the grid's days are
@@ -32,7 +32,7 @@ async function readOne(id) {
     read = await (await asking(postFetch(`/tasks/${id}/read`, undefined, {keepalive: true}))).json();
   } catch {}  // offline, or it failed: it stays as typed
   let shown = rows().length > 0;
-  if (read?.changed && (shown || grid)) {
+  if ((read?.changed || read?.suggestion) && (shown || grid)) {
     try {
       const fresh = await freshPage();
       if (grid) {
@@ -50,8 +50,6 @@ async function readOne(id) {
   reading.delete(id);
   markReading();  // the others', if this redraw dropped their mark
   rows().forEach(li => li.classList.remove('reading'));
-  if (read?.suggestion) keepSuggested(id, read.suggestion);
-  showSuggested();
   // What it did, linked (read_said()): whenever it changed the task, and for a suggestion only where no row shows it.
   const told = read?.changed || read?.suggestion && !shown && !grid;
   const say = [...(told ? [read.said] : []), ...(read?.flashes || [])];
