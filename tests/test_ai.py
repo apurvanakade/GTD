@@ -82,6 +82,12 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert sent["output_config"]["format"]["schema"]["properties"]["contexts"] == {
         "type": "array", "minItems": 1, "items": {"type": "string", "enum": ["errands", "gone", "morning"]}}
     assert "Always give at least one" in " ".join(ai.UNDERSTAND.split())
+    # A place is always suggested for an inbox item, from what each place holds lately, and only a project that is.
+    assert "- Kitchen (outcome: Kitchen retiled), latest steps: quote from Bob | lay tiles | buy tiles\n" in lists
+    assert "- Someday: juggle | write a book | sail | Languages: learn Italian\n" in lists and "- Waiting: parcel from Ann\n" in lists
+    schema = sent["output_config"]["format"]["schema"]["properties"]
+    assert "" not in schema["list"]["enum"] and schema["project"]["enum"] == ["", "Kitchen", "Stalled", "Waiting proj"]
+    assert "always suggest the place it most likely belongs" in " ".join(ai.UNDERSTAND.split())
     vacuum = conn.execute("SELECT id FROM tasks WHERE title = 'vacuum'").fetchone()[0]
     db.complete_task(conn, vacuum, TODAY)  # its next instance keeps the contexts: still one example, now the newest
     assert db.context_examples(conn)["errands"] == ["vacuum", "Home: pay rent", "parcel from Ann"]
@@ -96,6 +102,7 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert (t["title"], t["recur"], t["due_date"], t["inbox"]) == ("water plants", "every 3 days", TODAY.isoformat(), 1)
     id, _ = added(client, conn, "water plants every 3 days, next", project_id="h0", step="next")
     assert read(client, id)["suggestion"] is None and "Filed in: Next" in fake_ai.calls[-1]["messages"][0]["content"]
+    assert "" in fake_ai.calls[-1]["output_config"]["format"]["schema"]["properties"]["list"]["enum"]  # filed: none
     # A repeat isn't suggested for Waiting or Someday, whose Repeats box is off; what's read is still set.
     fake_ai.answer = READ | {"title": "water plants", "recur": "weekly", "list": "someday"}
     id, _ = added(client, conn, "water plants weekly someday")
