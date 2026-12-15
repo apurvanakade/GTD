@@ -75,7 +75,18 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
     assert "Kitchen (outcome: Kitchen retiled)" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
     assert "Filed in: the inbox" in asked and "Thursday 2026-10-22" in asked and "pay rent on the 1st" in asked and "2026-10-22" not in sent["system"][0]["text"]
-    assert "inbox item" not in lists + asked  # no other task is sent
+    assert "inbox item" not in lists + asked  # no other task but each context's latest, newest first
+    # Each context's latest tasks teach Claude what it's for; a repeat's instances count once, a closed task too.
+    assert "- errands: parcel from Ann | vacuum\n" in lists and "- gone: Discrete Math: old tiles\n" in lists
+    # A context is always given (a best guess at least), and only a known one, so a made-up one can't void the reading.
+    assert sent["output_config"]["format"]["schema"]["properties"]["contexts"] == {
+        "type": "array", "minItems": 1, "items": {"type": "string", "enum": ["errands", "gone", "morning"]}}
+    assert "Always give at least one" in " ".join(ai.UNDERSTAND.split())
+    vacuum = conn.execute("SELECT id FROM tasks WHERE title = 'vacuum'").fetchone()[0]
+    db.complete_task(conn, vacuum, TODAY)  # its next instance keeps the contexts: still one example, now the newest
+    assert db.context_examples(conn)["errands"] == ["vacuum", "Home: pay rent", "parcel from Ann"]
+    assert db.context_examples(conn, most=1) == {"errands": ["vacuum"], "gone": ["Discrete Math: old tiles"],
+                                                 "morning": ["vacuum"]}
     # A repeat needs a date, as on an add form: today. A list is an H0 step, suggested unless it's there already.
     fake_ai.answer = READ | {"title": "water plants", "recur": "Every  3 days", "list": "next"}
     id, _ = added(client, conn, "water plants every 3 days, next")

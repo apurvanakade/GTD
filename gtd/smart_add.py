@@ -24,7 +24,8 @@ def reads():
 def understand(line, c, category=None, filed="the inbox"):
     """What a line typed as a new task's title says in plain words ("pay rent on the 1st every month"), as the values
     an add form's boxes would take: {title, due_date, recur, remind_at, contexts, category}, only those it says, plus a
-    category or contexts the task clearly belongs to though the line doesn't name them (labels: they move nothing),
+    category the task clearly belongs to though the line doesn't name it and, when there are contexts, always one at
+    least: Claude's best guess (labels: they move nothing; ai.understood() allows only known ones),
     and where it might go: `suggestion` {to, place, reason} (`to` a target of task_move(): a project's id, h0, waiting,
     someday or reference; `place` its name). {} when nothing is read (no field or place, even if Claude reworded the
     title), no answer (ai.ask_json()), or a field in it the app can't set (an unreadable date, an unknown context): its
@@ -32,18 +33,21 @@ def understand(line, c, category=None, filed="the inbox"):
     project; Waiting or Someday for a repeat, whose Repeats box is off there) is only left out. `filed` is where the
     task was added (filed_in()): Claude guesses a place for an inbox item, and names one for another only when the
     line does. Sent: the line, the time, where it was filed, the task's `category` when it has one (so another isn't
-    guessed), the open projects' names and outcomes, and the contexts' and categories' names. `c` is a connection of
+    guessed), the open projects' names and outcomes, the contexts' and categories' names, and each
+    context's latest tasks (db.context_examples()), which teach Claude what it's for. `c` is a connection of
     the caller's (apply_reading() may run outside a request)."""
     open_projects = db.projects(c)
     projects = {p["title"].lower(): p for p in reversed(open_projects)}  # of two alike, the upper one
     contexts = {x["name"].lower(): x["name"] for x in db.contexts(c)}
     categories = {name.lower(): name for name in db.categories(c)}
+    examples = db.context_examples(c)
     lists = "\n\n".join(f"{name}:\n" + "\n".join(f"- {v}" for v in sorted(values, key=str.lower)) for name, values in (
         ("Projects", [p["title"] + (f" (outcome: {p['outcome']})" if p["outcome"] else "") for p in open_projects]),
-        ("Contexts", contexts.values()), ("Categories", categories.values())))
+        ("Contexts", [n + (": " + " | ".join(examples[n]) if n in examples else "") for n in contexts.values()]),
+        ("Categories", categories.values())))
     has = f"\nCategory: {category}" if category else ""
     a = ai.ask_json(ai.UNDERSTAND, f"Now: {local_now():%A %Y-%m-%d %H:%M}\nFiled in: {filed}{has}\n<line>{line}</line>",
-                    ai.UNDERSTOOD, context=lists)
+                    ai.understood(contexts.values()), context=lists)
     if not a or not all(isinstance(a.get(k), str) for k in ai.UNDERSTOOD["required"] if k != "contexts"):
         return {}
     said = {k: " ".join(v.split()) for k, v in a.items() if isinstance(v, str)}
