@@ -25,34 +25,40 @@ def understand(line, c, category=None, filed="the inbox", has=()):
     """What a line typed as a new task's title says in plain words ("pay rent on the 1st every month"), as the values
     an add form's boxes would take: {title, due_date, recur, remind_at, contexts, category}, only those it says, plus a
     category the task clearly belongs to though the line doesn't name it and, when there are contexts, always one at
-    least: Claude's best guess (labels: they move nothing; ai.understood() allows only known ones),
-    and where it might go: `suggestion` {to, place, reason} (`to` a target of task_move(): a project's id, h0, waiting,
-    someday or reference; `place` its name). {} when nothing is read (no field or place, even if Claude reworded the
-    title), no answer (ai.ask_json()), or a field in it the app can't set (an unreadable date, an unknown context): its
-    words would be gone from the title, so the line stays as typed. A suggestion the app can't offer (an unknown
-    project; Waiting or Someday for a repeat, whose Repeats box is off there) is only left out. `filed` is where the
-    task was added (filed_in()): Claude always guesses a place for an inbox item, and names one for another only when
-    the line does. Sent: the line, the time, where it was filed, the task's `category` and contexts (`has`) when it
-    has them (so none is guessed), the open projects' names and outcomes, the contexts' and categories' names, and
-    what each place and context holds lately (db.filing_examples(), db.context_examples()), which teach Claude how
-    the person files. `c` is a connection of the
-    caller's (apply_reading() may run outside a request)."""
+    least: Claude's best guess (labels: they move nothing; ai.understood() allows only known ones; with no contexts
+    yet, whatever names come back are ignored), and where it might go: `suggestion` {to, place, reason} (`to` a target
+    of task_move(): a project's id, h0, waiting, someday or reference; `place` its name). {} when nothing is read (no
+    field or place, even if Claude reworded the title), no answer (ai.ask_json()), or a field in it the app can't set
+    (an unreadable date, an unknown context): its words would be gone from the title, so the line stays as typed. A
+    suggestion the app can't offer (an unknown project; Waiting or Someday for a repeat, whose Repeats box is off
+    there) is only left out. `filed` is where the task was added (filed_in()): Claude always guesses a place for an
+    inbox item, and names one for another only when the line does. Sent, cached (ai.ask_json()'s `context`): the open
+    projects' names and outcomes, the contexts' and categories' names. Sent each time, in the message: what each
+    project, list and context holds lately (db.filing_examples(), db.context_examples()), which teach Claude how the
+    person files, then the time, where it was filed, the task's `category` and contexts (`has`) when it has them (so
+    none is guessed), and the line. `c` is a connection of the caller's (apply_reading() may run outside a request)."""
     open_projects = db.projects(c)
     projects = {p["title"].lower(): p for p in reversed(open_projects)}  # of two alike, the upper one
     contexts = {x["name"].lower(): x["name"] for x in db.contexts(c)}
     categories = {name.lower(): name for name in db.categories(c)}
     tagged, filed_there = db.context_examples(c), db.filing_examples(c)
 
-    def latest(name, examples, where=""):  # "Kitchen (outcome: …), latest steps: buy tiles | measure wall"
-        return name + (f"{where}: " + " | ".join(examples) if examples else "")
-    lists = "\n\n".join(f"{name}:\n" + "\n".join(f"- {v}" for v in sorted(values, key=str.lower)) for name, values in (
-        ("Projects", [latest(p["title"] + (f" (outcome: {p['outcome']})" if p["outcome"] else ""),
-                             filed_there.get(p["id"]), ", latest steps") for p in open_projects]),
-        ("Lists, each with its latest tasks", [latest(t.name, filed_there.get(to)) for to, t in TARGETS.items()]),
-        ("Contexts", [latest(n, tagged.get(n)) for n in contexts.values()]),
-        ("Categories", categories.values())))
+    def section(name, items):
+        return f"{name}:\n" + "\n".join(f"- {v}" for v in sorted(items, key=str.lower))
+
+    def latest(names, examples):  # "Kitchen: buy tiles | measure wall", each name with its examples, if any
+        return [n + ": " + " | ".join(examples[k]) for k, n in names if examples.get(k)]
+    lists = "\n\n".join((  # rarely changing: cached
+        section("Projects", [p["title"] + (f" (outcome: {p['outcome']})" if p["outcome"] else "") for p in open_projects]),
+        section("Contexts", contexts.values()), section("Categories", categories.values())))
+    lately = "\n\n".join((  # changes with nearly every task: sent each time
+        section("Each project's latest steps", latest([(p["id"], p["title"]) for p in open_projects], filed_there)),
+        section("Each list's latest tasks", [t.name + (": " + " | ".join(filed_there[to]) if filed_there.get(to) else "")
+                                             for to, t in TARGETS.items()]),
+        section("Each context's latest tasks", latest([(n, n) for n in contexts.values()], tagged))))
     given = (f"\nCategory: {category}" if category else "") + (f"\nContexts: {' '.join(has)}" if has else "")
-    a = ai.ask_json(ai.UNDERSTAND, f"Now: {local_now():%A %Y-%m-%d %H:%M}\nFiled in: {filed}{given}\n<line>{line}</line>",
+    a = ai.ask_json(ai.UNDERSTAND, f"{lately}\n\nNow: {local_now():%A %Y-%m-%d %H:%M}\nFiled in: {filed}{given}\n"
+                    f"<line>{line}</line>",
                     ai.understood(contexts.values(), {p["title"] for p in open_projects}, guess=not has,
                                   place=filed == "the inbox"), context=lists)
     if not a or not all(isinstance(a.get(k), str) for k in ai.UNDERSTOOD["required"] if k != "contexts"):
@@ -70,7 +76,7 @@ def understand(line, c, category=None, filed="the inbox", has=()):
         if said["remind"]:
             when = dates.parse_when(said["remind"], local_now())
             read["remind_at"] = when.strftime("%Y-%m-%d %H:%M") if when > local_now() else None
-        if names:
+        if names and contexts:  # with no contexts yet, any name is made up: none is read
             read["contexts"] = [contexts[n.removeprefix("@").lower()] for n in names]
         if said["category"]:
             read["category"] = categories[said["category"].lower()]

@@ -73,18 +73,20 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert sent["model"] == "claude-sonnet-5-5" and sent["output_config"]["format"]["type"] == "json_schema"
     assert [b["cache_control"] for b in sent["system"]] == [{"type": "ephemeral"}] * 2
     lists, asked = sent["system"][1]["text"], sent["messages"][0]["content"]
-    assert "Kitchen (outcome: Kitchen retiled)" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
+    assert "- Kitchen (outcome: Kitchen retiled)\n" in lists and "errands" in lists and "Discrete Math" in lists and "Done proj" not in lists
     assert "Filed in: the inbox" in asked and "Thursday 2026-10-22" in asked and "pay rent on the 1st" in asked and "2026-10-22" not in sent["system"][0]["text"]
     assert "inbox item" not in lists + asked  # no other task but each context's latest, newest first
     # Each context's latest tasks teach Claude what it's for; a repeat's instances count once, a closed task too.
-    assert "- errands: parcel from Ann | vacuum\n" in lists and "- gone: Discrete Math: old tiles\n" in lists
+    # They change with nearly every task, so they go in the message, not the cached lists, before the line.
+    assert "- errands: parcel from Ann | vacuum\n" in asked and "- gone: Discrete Math: old tiles\n" in asked
+    assert "parcel from Ann" not in lists and asked.index("Each context's latest tasks:") < asked.index("<line>")
     # A context is always given (a best guess at least), and only a known one, so a made-up one can't void the reading.
     assert sent["output_config"]["format"]["schema"]["properties"]["contexts"] == {
         "type": "array", "minItems": 1, "items": {"type": "string", "enum": ["errands", "gone", "morning"]}}
     assert "Always give at least one" in " ".join(ai.UNDERSTAND.split())
     # A place is always suggested for an inbox item, from what each place holds lately, and only a project that is.
-    assert "- Kitchen (outcome: Kitchen retiled), latest steps: quote from Bob | lay tiles | buy tiles\n" in lists
-    assert "- Someday: juggle | write a book | sail | Languages: learn Italian\n" in lists and "- Waiting: parcel from Ann\n" in lists
+    assert "Each project's latest steps:\n- Kitchen: quote from Bob | lay tiles | buy tiles\n" in asked
+    assert "- Someday: juggle | write a book | sail | Languages: learn Italian\n" in asked and "- Waiting: parcel from Ann\n" in asked
     schema = sent["output_config"]["format"]["schema"]["properties"]
     assert "" not in schema["list"]["enum"] and schema["project"]["enum"] == ["", "Kitchen", "Stalled", "Waiting proj"]
     assert "always suggest the place it most likely belongs" in " ".join(ai.UNDERSTAND.split())
@@ -157,6 +159,15 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     fake_ai.answer = READ | {"title": "ring the bank", "due": "2026-10-23"}
     id, _ = added(client, conn, "ring the bank on friday", project_id="h0", step="next")
     assert read(client, id)["flashes"] == ["Dated, so it's on the calendar, not Next: Fri Oct 23."]
+    # With no contexts yet, any name Claude gives is ignored, not the reading's undoing.
+    for x in db.contexts(conn):
+        db.delete_context(conn, x["id"])
+    fake_ai.answer = READ | {"title": "ring Ann", "due": "2026-10-23", "contexts": ["phone"]}
+    id, _ = added(client, conn, "ring Ann friday")
+    assert read(client, id)["changed"] and (db.get_task(conn, id)["due_date"], db.get_task(conn, id)["contexts"]) == (
+        "2026-10-23", None)
+    assert fake_ai.calls[-1]["output_config"]["format"]["schema"]["properties"]["contexts"] == {
+        "type": "array", "items": {"type": "string"}}
 
 
 def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn, fake_ai):
