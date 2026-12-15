@@ -1,6 +1,5 @@
 import json
 import re
-from datetime import datetime
 
 import db
 from conftest import TODAY, seed
@@ -13,8 +12,8 @@ def names(conn, title):
 
 
 def test_title_mark_sets_contexts(client, conn):
-    r = client.post("/capture", data={"title": "call bob @home ^fri @phone"}, follow_redirects=True)
-    assert names(conn, "call bob") == ["home", "phone"] and db.inbox_tasks(conn)[0]["due_date"]
+    r = client.post("/capture", data={"title": "call bob @home @phone"}, follow_redirects=True)
+    assert names(conn, "call bob") == ["home", "phone"]
     assert "@home" in r.get_data(as_text=True) and "@phone" in r.get_data(as_text=True)  # capture's flash echoes it
     client.post("/capture", data={"title": "other @HOME"})  # one context whatever the case: the first spelling stays
     assert names(conn, "other") == ["home"] and len(db.contexts(conn)) == 2
@@ -217,13 +216,11 @@ def test_a_task_category(client, conn):
 
 
 def test_a_new_tasks_title_can_start_with_its_category(client, conn):
-    """Plain text, as the Journal sends it: "Category: title" and the title marks. A category is a word or three
-    before ": "; a longer lead-in, or a filled category box, leaves the title as typed."""
-    client.post("/capture", data={"title": "Discrete Math: grade hw ^fri *weekly !tomorrow 9am @home @desk"})
+    """Plain text, as the Journal sends it: "Category: title" and @contexts. A category is a word or three before ": ";
+    a longer lead-in, or a filled category box, leaves the title as typed."""
+    client.post("/capture", data={"title": "Discrete Math: grade hw @home @desk"})
     t = db.inbox_tasks(conn)[0]
-    assert (t["category"], t["title"], t["due_date"], t["recur"], sorted(t["contexts"].split())) == \
-        ("Discrete Math", "grade hw", "2026-10-23", "weekly", ["desk", "home"])
-    assert t["remind_at"] == db.iso(datetime(2026, 10, 23, 9, 0).astimezone())
+    assert (t["category"], t["title"], sorted(t["contexts"].split())) == ("Discrete Math", "grade hw", ["desk", "home"])
     for title in ("I wonder about this: maybe", "see http://x.com", "Note:no space", ": nothing before"):
         client.post("/capture", data={"title": title})
         t = db.inbox_tasks(conn)[0]

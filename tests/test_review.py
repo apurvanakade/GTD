@@ -193,7 +193,7 @@ def test_new_ideas_add_line_makes_a_someday_task(client, conn):
     assert 'action="/someday/add"' not in client.get("/review?step=someday").get_data(as_text=True)
     r = client.post("/someday/add", data={"title": "sail"}, headers={"Referer": "/review?step=creative"})
     assert r.location.endswith("/review?step=creative") and db.someday_tasks(conn)[0]["title"] == "sail"
-    r = client.post("/someday/add", data={"title": "learn Italian ^dec 1"})
+    r = client.post("/someday/add", data={"title": "learn Italian", "due_date": "dec 1"})
     assert r.headers["Location"].endswith("/someday")
     t = db.someday_tasks(conn)[0]
     assert (t["title"], t["ground"], t["step"], t["tickle_on"]) == ("learn Italian", 1, "someday", "2026-12-01")

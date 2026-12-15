@@ -139,6 +139,13 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
     assert (t["label"], t["contexts"]) == ("Discrete Math: grade induction quiz", "morning")
     prompt = fake_ai.calls[-1]["system"][0]["text"]
     assert "Never infer" not in prompt and "clearly belongs to" in prompt
+    # A task given a context as it was added (@morning) is told so, and no other is guessed for it.
+    fake_ai.answer = READ | {"title": "grade quiz", "due": "2026-10-23"}
+    id, _ = added(client, conn, "grade quiz friday @morning")
+    assert read(client, id)["changed"] and db.get_task(conn, id)["contexts"] == "morning"
+    sent = fake_ai.calls[-1]
+    assert "Contexts: morning\n<line>grade quiz friday</line>" in sent["messages"][0]["content"]
+    assert sent["output_config"]["format"]["schema"]["properties"]["contexts"]["minItems"] == 0
     # A next action that gets a date leaves Next for the calendar: the answer says so.
     fake_ai.answer = READ | {"title": "ring the bank", "due": "2026-10-23"}
     id, _ = added(client, conn, "ring the bank on friday", project_id="h0", step="next")
@@ -148,7 +155,6 @@ def test_a_new_task_is_added_as_typed_then_read(client, conn, fake_ai):
 def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn, fake_ai):
     page = {"Referer": "/inbox", "Sec-Fetch-Site": "same-origin"}  # a browser's form
     client.post("/capture", data={"title": "call mum tomorrow"}, headers=page)
-    client.post("/capture", data={"title": "pay rent ^nov 1"}, headers=page)  # marked by hand: read by its marks
     ids = [t["id"] for t in db.inbox_tasks(conn)]
     assert "data-read" not in client.get("/inbox", headers=FETCH).get_data(as_text=True)  # a background refetch: not for it
     html = client.get("/inbox").get_data(as_text=True)
@@ -160,10 +166,10 @@ def test_a_task_added_by_a_reloading_form_is_named_on_the_page_once(client, conn
         s["_flashes"] = [("message", "Saved in the background.")]
     assert "Saved in the background." not in client.get("/inbox", headers=FETCH).get_data(as_text=True)
     assert "Saved in the background." in client.get("/inbox").get_data(as_text=True)
-    # Several lines (a mind sweep): each line's task is asked for, in the order typed, a marked one not.
-    r = client.post("/capture", data={"title": "water plants\nfeed cat ^fri\nwalk dog"}, headers=FETCH).get_json()
+    # Several lines (a mind sweep): each line's task is asked for, in the order typed, one with an @context too.
+    r = client.post("/capture", data={"title": "water plants\nfeed cat @home\nwalk dog"}, headers=FETCH).get_json()
     new = {t["title"]: t["id"] for t in db.inbox_tasks(conn)}
-    assert r["reads"] == [new["water plants"], new["walk dog"]]
+    assert r["reads"] == [new["water plants"], new["feed cat"], new["walk dog"]]
 
 
 def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, conn, fake_ai, monkeypatch, caplog):
@@ -185,8 +191,7 @@ def test_a_task_from_a_client_that_isnt_a_browser_is_read_on_the_server(client, 
     assert (t["title"], t["due_date"], t["inbox"]) == ("pay rent", "2026-11-01", 1)
     assert "→ Kitchen" in client.get("/inbox").get_data(as_text=True)
     assert "data-read" not in client.get("/inbox").get_data(as_text=True)  # no page asks again
-    # Only a title smart add reads (readable()): one marked by hand is read by its marks.
-    client.post("/capture", data={"title": "pay rent ^nov 1"})
+    # Only a title smart add reads (readable()): not a long one.
     client.post("/capture", data={"title": "x" * 501})
     # GTD's own page reads by its JS, as before: a fetch, or a browser's reloading form.
     client.post("/capture", data={"title": "call mum"}, headers={"X-Requested-With": "fetch"})
@@ -267,8 +272,7 @@ def test_reading_gives_up_quietly(client, conn, fake_ai):
     fake_ai.stop_reason, fake_ai.answer = "end_turn", ["not", "an", "object"]
     assert read(client, id) == NOTHING and db.get_task(conn, id)["title"] == "pay rent tomorrow"
     n = len(fake_ai.calls)
-    for line in ("pay rent ^nov 1", "x" * 501):  # marked by hand, or no one-liner: not to be read
-        assert added(client, conn, line)[1] is None
+    assert added(client, conn, "x" * 501)[1] is None  # no one-liner: not to be read
     assert client.post("/capture", data={"link": "https://ex.com/", "page_title": "Ex"}, headers={"X-Requested-With": "fetch"}).get_json()["reads"] == []
     db.complete_task(conn, id, TODAY)
     assert client.post(f"/tasks/{id}/read").status_code == 404 and client.post("/tasks/999/read").status_code == 404

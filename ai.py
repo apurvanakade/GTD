@@ -88,12 +88,13 @@ UNDERSTOOD = {"type": "object", "additionalProperties": False,
                              "project": {"type": "string"}, "reason": {"type": "string"}}}
 
 
-def understood(contexts):
-    """UNDERSTOOD for these context names: contexts only from them, at least one (UNDERSTAND asks for a best guess),
-    so a made-up one can't void the reading. With none yet, any names (understand() then reads none)."""
+def understood(contexts, guess=True):
+    """UNDERSTOOD for these context names: contexts only from them, so a made-up one can't void the reading, and with
+    `guess` at least one (UNDERSTAND asks for a best guess; not for a task that has contexts already). With none yet,
+    any names (understand() then reads none)."""
     if not contexts:
         return UNDERSTOOD
-    names = {"type": "array", "minItems": 1, "items": {"type": "string", "enum": sorted(contexts)}}
+    names = {"type": "array", "minItems": int(guess), "items": {"type": "string", "enum": sorted(contexts)}}
     return UNDERSTOOD | {"properties": UNDERSTOOD["properties"] | {"contexts": names}}
 
 
@@ -130,7 +131,8 @@ asks to be reminded, pinged or alerted; the time something is due is not a remin
 - contexts: names from Contexts, copied exactly: those the line names as where or with what it is done ("at home", \
 "@home"), and else the one the task most likely belongs to, judged by the tasks listed under each. Always give at \
 least one: a context only labels the task and moves it nowhere, and the person drops a wrong one with a click, so \
-your best guess beats none. More than one only when the line names them or the task plainly needs each.
+your best guess beats none. More than one only when the line names them or the task plainly needs each. When the \
+message gives the task's Contexts, it has them already: give only others the line names, never a guess.
 - category: one name from Categories, copied exactly, that the line names or the task clearly belongs to ("grade the \
 induction quiz" under a math course). Only words that name it leave the title. When the message gives the task's \
 Category, it has one already: give that one if the line names it, else none; never another.

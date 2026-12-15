@@ -270,8 +270,8 @@
    "Discrete Math: …"): no label; typing offers the ones used before (static/fields.js, body[data-categories]). #}
 {% macro category_input(value='') %}<input name="category" value="{{ value or '' }}" class="category" placeholder="Category" autocomplete="off" aria-label="Category" title="Category">{% endmacro %}
 
-{# The marks an add line's title can end with (split_title() in gtd/forms.py); shown under task add lines and in capture. #}
-{% macro title_marks() %}<p class="hint marks">^fri due · *weekly repeat · !3pm remind · @home context · Math: first, category</p>{% endmacro %}
+{# The marks an add line's title can have: @contexts at the end (split_title() in gtd/forms.py), its category first; shown under task add lines and in capture. #}
+{% macro title_marks() %}<p class="hint marks">@home context · Math: first, category</p>{% endmacro %}
 
 {# A task add form's title: a task a line (a mind sweep typed or pasted one below the other). Enter adds, Shift+Enter
    starts another line; it grows with its lines (static/fields.js). #}

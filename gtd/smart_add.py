@@ -10,7 +10,7 @@ import dates
 import db
 import recur
 from .core import WHEN, app, conn, digits, fetched, local_minute, local_now, short_date, today
-from .forms import CATEGORY_LEAD, H0_STEPS, NO_REPEAT, TARGETS, TITLE_MARK, on_calendar, repeats
+from .forms import CATEGORY_LEAD, H0_STEPS, NO_REPEAT, TARGETS, on_calendar, repeats
 
 
 @app.template_global()
@@ -21,7 +21,7 @@ def reads():
     return [] if fetched() else session.pop("read", [])
 
 
-def understand(line, c, category=None, filed="the inbox"):
+def understand(line, c, category=None, filed="the inbox", has=()):
     """What a line typed as a new task's title says in plain words ("pay rent on the 1st every month"), as the values
     an add form's boxes would take: {title, due_date, recur, remind_at, contexts, category}, only those it says, plus a
     category the task clearly belongs to though the line doesn't name it and, when there are contexts, always one at
@@ -32,10 +32,10 @@ def understand(line, c, category=None, filed="the inbox"):
     words would be gone from the title, so the line stays as typed. A suggestion the app can't offer (an unknown
     project; Waiting or Someday for a repeat, whose Repeats box is off there) is only left out. `filed` is where the
     task was added (filed_in()): Claude guesses a place for an inbox item, and names one for another only when the
-    line does. Sent: the line, the time, where it was filed, the task's `category` when it has one (so another isn't
-    guessed), the open projects' names and outcomes, the contexts' and categories' names, and each
-    context's latest tasks (db.context_examples()), which teach Claude what it's for. `c` is a connection of
-    the caller's (apply_reading() may run outside a request)."""
+    line does. Sent: the line, the time, where it was filed, the task's `category` and contexts (`has`) when it has
+    them (so none is guessed), the open projects' names and outcomes, the contexts' and categories' names, and each
+    context's latest tasks (db.context_examples()), which teach Claude what it's for. `c` is a connection of the
+    caller's (apply_reading() may run outside a request)."""
     open_projects = db.projects(c)
     projects = {p["title"].lower(): p for p in reversed(open_projects)}  # of two alike, the upper one
     contexts = {x["name"].lower(): x["name"] for x in db.contexts(c)}
@@ -45,9 +45,9 @@ def understand(line, c, category=None, filed="the inbox"):
         ("Projects", [p["title"] + (f" (outcome: {p['outcome']})" if p["outcome"] else "") for p in open_projects]),
         ("Contexts", [n + (": " + " | ".join(examples[n]) if n in examples else "") for n in contexts.values()]),
         ("Categories", categories.values())))
-    has = f"\nCategory: {category}" if category else ""
-    a = ai.ask_json(ai.UNDERSTAND, f"Now: {local_now():%A %Y-%m-%d %H:%M}\nFiled in: {filed}{has}\n<line>{line}</line>",
-                    ai.understood(contexts.values()), context=lists)
+    given = (f"\nCategory: {category}" if category else "") + (f"\nContexts: {' '.join(has)}" if has else "")
+    a = ai.ask_json(ai.UNDERSTAND, f"Now: {local_now():%A %Y-%m-%d %H:%M}\nFiled in: {filed}{given}\n<line>{line}</line>",
+                    ai.understood(contexts.values(), guess=not has), context=lists)
     if not a or not all(isinstance(a.get(k), str) for k in ai.UNDERSTOOD["required"] if k != "contexts"):
         return {}
     said = {k: " ".join(v.split()) for k, v in a.items() if isinstance(v, str)}
@@ -94,9 +94,8 @@ def filed_in(t):
 
 
 def readable(line):
-    """A new task's title smart add reads: with an API key, at most 500 characters and no title marks (TITLE_MARK:
-    marked by hand, it is read by its marks)."""
-    return bool(ai.enabled() and line and len(line) <= 500 and not TITLE_MARK.search(line))
+    """A new task's title smart add reads: with an API key, at most 500 characters."""
+    return bool(ai.enabled() and line and len(line) <= 500)
 
 
 def apply_reading(c, id):
@@ -113,7 +112,7 @@ def apply_reading(c, id):
     if not t or t["state"] != "open" or not readable(t["title"]):
         return None
     line = t["title"]
-    read = understand(line, c, t["category"], filed_in(t))  # asked outside any transaction: it can take seconds
+    read = understand(line, c, t["category"], filed_in(t), (t["contexts"] or "").split())  # asked outside any transaction: it can take seconds
     if not read:
         return None
     fields, suggestion = {}, None
