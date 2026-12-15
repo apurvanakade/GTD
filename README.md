@@ -4,7 +4,7 @@ A small, single-user Getting Things Done web app: Flask + Jinja + stdlib `sqlite
 
 ## Install
 
-Requirements: [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer (uv can fetch Python for you).
+Requirements: [uv](https://docs.astral.sh/uv/) 0.13.15 or newer and Python 3.12 or newer (uv can fetch Python for you).
 
 ```bash
 git clone https://github.com/apurvanakade/GTD.git

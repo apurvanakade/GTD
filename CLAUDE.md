@@ -23,6 +23,8 @@ uv run pytest -n0 tests/test_horizons.py::test_horizons  # one test (-n0 skips t
 uv run pytest -n0 -k calendar                   # by keyword
 ```
 
+`pyproject.toml` requires uv 0.13.15 or newer (`required-version`): an older uv refuses to run, because it would rewrite `uv.lock` in an older format. The server's uv must satisfy it too.
+
 `GTD` is `gtd.sh`. `GTD dev` restarts a running local server when any `*.py`, template or static file is newer than `.server-started` (touched on every start); a server it didn't start counts as stale. No build step, linter config or JS bundler.
 
 Env vars:
