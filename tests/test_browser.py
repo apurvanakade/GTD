@@ -392,12 +392,12 @@ def test_the_bookmarklet_popup_stays_open_to_show_a_warning(page, live, conn):
     popup.wait_for_load_state()
     assert popup_opened
     assert popup.evaluate("document.activeElement.name") == "title"  # it opens in its title
-    popup.fill("[name=title]", "read it !sometime next spring")
+    popup.fill("[name=title]", "read it @5km")
     popup.press("[name=title]", "Enter")
-    popup.locator(".flash", has_text="understand reminder").wait_for()
+    popup.locator(".flash", has_text="understand context").wait_for()
     assert not popup.is_closed()
     assert popup.input_value("[name=title]") == ""  # it was added: Enter again wouldn't add it twice
-    assert db.inbox_tasks(conn)[0]["title"] == "read it !sometime next spring"
+    assert db.inbox_tasks(conn)[0]["title"] == "read it @5km"
     popup.close()
 
 

@@ -6,6 +6,22 @@ from .sql import CATEGORY_JOIN, INBOX, LABEL, LATEST, REPEAT_KEY, STEP_ORDER, TA
 SEARCH_LIMIT = 50  # per kind
 
 
+def filing_examples(c, most=8):
+    """What the person keeps where, for smart add to suggest a place by (gtd.smart_add.understand()): {place: the
+    labels of its latest `most` open tasks, newest first, a repeat once}, a place being a project's id, "h0" (Next),
+    "waiting" or "someday"; and "reference": the latest reference items' titles."""
+    rows = c.execute(f"""SELECT place, label FROM (
+        SELECT coalesce(t.project_id, t.step) AS place, {LABEL} AS label,
+               row_number() OVER (PARTITION BY coalesce(t.project_id, t.step) ORDER BY max(t.id) DESC) AS n
+        FROM tasks t {CATEGORY_JOIN} WHERE t.state = 'open' AND (t.project_id IS NOT NULL OR t.ground)
+        GROUP BY place, label) WHERE n <= ? ORDER BY n""", (most,))
+    examples = {}
+    for place, label in rows:
+        examples.setdefault("h0" if place == "next" else place, []).append(label)
+    examples["reference"] = [r[0] for r in c.execute("SELECT title FROM reference ORDER BY id DESC LIMIT ?", (most,))]
+    return examples
+
+
 def _matching(q, cols):
     """WHERE clause and args: every word of q appears (case-insensitive) in one of cols."""
     words = q.split()

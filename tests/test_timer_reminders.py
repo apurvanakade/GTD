@@ -392,25 +392,13 @@ def test_rows_show_a_bell_for_a_reminder_still_to_come(client, conn):
     assert '<span class="remind"></span>' in sent
 
 
-def test_a_project_add_line_takes_a_bang_time(client, conn):
-    pid = db.add_project(conn, "Kitchen")
-    client.post("/capture", data={"project_id": str(pid), "title": "call plumber  !in 30 min"})
-    t = db.project_tasks(conn, pid)[0]
-    assert t["title"] == "call plumber" and t["remind_at"] == db.iso(NOW + timedelta(minutes=30))
-
-
 def test_capture_confirms_the_reminder(client, conn):
-    html = client.post("/capture", data={"title": "call back !tomorrow 3pm"}, follow_redirects=True).get_data(as_text=True)
+    html = client.post("/capture", data={"title": "call back", "remind_at": "tomorrow 3pm"},
+                       follow_redirects=True).get_data(as_text=True)
     assert "Added to the inbox: call back · reminder Fri Oct 23, 15:00" in html
-    html = client.post("/capture", data={"title": "pay rent ^nov 1 *monthly"}, follow_redirects=True).get_data(as_text=True)
+    html = client.post("/capture", data={"title": "pay rent", "due_date": "nov 1", "recur": "monthly"},
+                       follow_redirects=True).get_data(as_text=True)
     assert "Added to the inbox: pay rent · due 2026-11-01 · ↻ monthly" in html
-
-
-def test_the_task_page_title_keeps_its_bang(client, conn):
-    tid = db.add_task(conn, "call", ground=1)
-    client.post(f"/autosave/tasks/{tid}", data={"title": "call !3pm", "base_title": "call"})
-    t = db.get_task(conn, tid)
-    assert t["title"] == "call !3pm" and t["remind_at"] is None
 
 
 def test_a_repeats_next_instance_has_no_reminder(conn):

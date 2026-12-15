@@ -350,11 +350,11 @@ def test_capture_on_inbox_has_no_flash_and_blank_is_ignored(client, conn):
 def test_capture_adds_a_task_a_line(client, conn):
     """A title of several lines (a mind sweep) adds a task a line, in the order typed, each with its own marks and the
     form's boxes, blank lines skipped, in one flash. One "＋ New project…" takes them all; a box's warning shows once, as does the filter's."""
-    r = client.post("/capture", data={"title": "milk\r\n\n  eggs ^fri \nbread @shop\n"},
+    r = client.post("/capture", data={"title": "milk\r\n\n  eggs @shop \nbread\n", "due_date": "fri"},
                     headers={"Referer": "http://localhost/projects"}, follow_redirects=True)
     assert [(t["title"], t["due_date"], t["contexts"]) for t in db.inbox_tasks(conn)] == [
-        ("milk", None, None), ("eggs", "2026-10-23", None), ("bread", None, "shop")]
-    assert "Added to the inbox: milk; eggs · due 2026-10-23; bread · @shop" in r.get_data(as_text=True)
+        ("milk", "2026-10-23", None), ("eggs", "2026-10-23", "shop"), ("bread", "2026-10-23", None)]
+    assert "Added to the inbox: milk · due 2026-10-23; eggs · due 2026-10-23 · @shop; bread · due 2026-10-23" in r.get_data(as_text=True)
     client.post("/capture", data={"title": "sweep\nsort", "project_id": "__new__", "new_project": "Loft"})
     loft = [p for p in db.open_projects(conn) if p["title"] == "Loft"]
     assert len(loft) == 1 and [t["title"] for t in db.open_steps(conn)[loft[0]["id"]]] == ["sweep", "sort"]
@@ -544,9 +544,9 @@ def test_a_repeat_is_its_title_category_and_place_whatever_its_rule(db_conn):
 
 
 def test_a_new_someday_task_drops_a_date_already_come(client, conn):
-    """Its date is its tickler: one already come would put it back in the Inbox at once (a repeat's first date, ^today)."""
-    for title in ("stretch *weekly", "learn Greek ^today"):
-        client.post("/someday/add", data={"title": title})
+    """Its date is its tickler: one already come would put it back in the Inbox at once (a repeat's first date, today)."""
+    for title, box in (("stretch", {"recur": "weekly"}), ("learn Greek", {"due_date": "today"})):
+        client.post("/someday/add", data={"title": title, **box})
     assert db.inbox_list(conn, TODAY) == []
     assert {t["title"]: t["due_date"] for t in db.tasks_with_step(conn, "someday")} == {"stretch": None, "learn Greek": None}
     future = db.add_task(conn, "sail", ground=1, step="someday", due_date="2026-11-01", today=TODAY)
@@ -885,50 +885,33 @@ def test_capture_with_its_boxes_left_blank(client, conn):
     assert db.inbox_tasks(conn)[0]["remind_at"] is None
 
 
-@pytest.mark.parametrize("url, data, typed, title, due, rule, remind", [
-    ("/capture", {}, "call back !tomorrow 3pm", "call back", None, None, datetime(2026, 10, 23, 15, 0)),
-    ("/capture", {"due_date": "2026-10-30", "project_id": "h0", "step": "next"}, "call back !tomorrow 3pm", "call back", "2026-10-30", None, datetime(2026, 10, 23, 15, 0)),
-    ("/capture", {}, "Cancel dashpass !04-15-2027 10am", "Cancel dashpass", None, None, datetime(2027, 4, 15, 10, 0)),
-    ("/capture", {}, "pay rent *monthly !oct 30 9am ^nov 1", "pay rent", "2026-11-01", "monthly", datetime(2026, 10, 30, 9, 0)),  # any order
-    ("/capture", {"project_id": "h0", "step": "next"}, "pay rent *monthly !oct 30 9am ^nov 1", "pay rent", "2026-11-01", "monthly", datetime(2026, 10, 30, 9, 0)),
-    ("/capture", {}, "water plants *every 3 days", "water plants", "2026-10-22", "every 3 days", None),  # a repeat needs a date: today
-])
-def test_title_marks_set_their_fields(client, conn, url, data, typed, title, due, rule, remind):
-    client.post(url, data={"title": typed, **data})
-    t = conn.execute("SELECT * FROM tasks WHERE title = ?", (title,)).fetchone()
-    assert (t["due_date"], t["recur"], t["remind_at"] and local(t["remind_at"])) == (due, rule, remind)
-
-
 @pytest.mark.parametrize("title, flashed", [
-    ("Yes! do it", None), ("wow !", None), ("!3pm", None),  # not a trailing " !time" after a title
-    ("call back !blah", "Didn&#39;t understand reminder"), ("call back !yesterday", "has already passed"),
-    ("call back !sometime next spring", "Didn&#39;t understand reminder"),  # several words too
-    ("pay rent ^blah", "Didn&#39;t understand date"), ("pay rent *sometimes", "Didn&#39;t understand repeat rule"),
-    ("a @ b", None), ("5 * 3", None), ("mail bob@x.com", None),
-    ("Call ^home about taxes", "Didn&#39;t understand date"), ("fix it *really soon", "Didn&#39;t understand repeat rule"),
-    ("walk @5km", "Didn&#39;t understand context"), ("call @home about taxes", "Didn&#39;t understand context"),
+    ("pay rent ^nov 1 *monthly", None), ("call back !tomorrow 3pm", None),  # only @context is a mark; smart add reads the rest
+    ("a @ b", None), ("mail bob@x.com", None), ("call @home about taxes", None),  # not a trailing " @word"
+    ("walk @5km", "Didn&#39;t understand context"), ("walk @5km @home", "Didn&#39;t understand context"),
 ])
 def test_an_unreadable_mark_stays_in_the_title_and_warns(client, conn, title, flashed):
     html = client.post("/capture", data={"title": title}, follow_redirects=True).get_data(as_text=True)
     t = conn.execute("SELECT * FROM tasks ORDER BY id DESC").fetchone()
+    title = title.removesuffix(" @home")  # usable marks after the first unusable one still peel off
     assert (t["title"], t["due_date"], t["recur"], t["remind_at"]) == (title, None, None, None)
-    assert flashed in html if flashed else "understand" not in html and "has already passed" not in html
+    assert flashed in html if flashed else "understand" not in html
 
 
 def test_every_add_line_warns_of_what_it_couldnt_read(client, conn):
     def warned(data):
         return client.post("/capture", data=data, headers={"X-Requested-With": "fetch"}).get_json()
-    plain = warned({"title": "fine ^fri"})
+    plain = warned({"title": "fine @home"})
     assert plain["warned"] is False and "understand" not in " ".join(plain["flashes"])
-    for data, words in [({"title": "a ^fri ^sat"}, "Only one ^"), ({"title": "b", "remind_at": "blah"}, "understand reminder"),
+    for data, words in [({"title": "a @5km"}, "understand context"), ({"title": "b", "remind_at": "blah"}, "understand reminder"),
                         ({"title": "c", "new_context": "5km"}, "understand context")]:
         r = warned(data)
         assert r["warned"] is True and words in " ".join(r["flashes"]), data
-    assert db.inbox_tasks(conn)[2]["title"] == "a ^fri"  # the mark that couldn't apply stays in the title
+    assert db.inbox_tasks(conn)[2]["title"] == "a @5km"  # the mark that couldn't apply stays in the title
 
 
 def test_the_add_syntax_is_shown_where_tasks_are_added(client, conn):
-    hint = "^fri due · *weekly repeat · !3pm remind"
+    hint = "@home context · Math: first, category"
     pid = db.add_project(conn, "P")
     for url in ("/inbox", "/next", "/waiting"):
         assert client.get(url).get_data(as_text=True).count(hint) == 2, url  # its add line, and the capture dialog
@@ -1216,16 +1199,16 @@ def test_a_waiting_or_someday_task_doesnt_repeat(client, conn):
     add = lambda **f: client.post("/capture", data=f, headers=FETCH).get_json()
     for i, form in enumerate(({"project_id": "h0", "step": "waiting"}, {"project_id": "h0", "step": "someday"},
                               {"project_id": str(p), "step": "waiting"})):
-        said = add(title=f"x{i} *weekly", **form)
+        said = add(title=f"x{i}", recur="weekly", **form)
         t = conn.execute("SELECT id FROM tasks WHERE title = ?", (f"x{i}",)).fetchone()
         t = db.get_task(conn, t[0])
         assert (t["recur"], t["due_date"]) == (None, None), form  # no rule, and no date given for it
         assert said["warned"] and any("“weekly” dropped" in m for m in said["flashes"]), said
     add(title="y", recur="monthly", project_id="h0", step="waiting")  # the box too
     assert db.get_task(conn, conn.execute("SELECT id FROM tasks WHERE title = 'y'").fetchone()[0])["recur"] is None
-    add(title="z *weekly", project_id="h0", step="next")  # a next action keeps it
+    add(title="z", recur="weekly", project_id="h0", step="next")  # a next action keeps it
     assert db.get_task(conn, conn.execute("SELECT id FROM tasks WHERE title = 'z'").fetchone()[0])["recur"] == "weekly"
-    client.post("/someday/add", data={"title": "idea *weekly"})  # the review's new ideas
+    client.post("/someday/add", data={"title": "idea", "recur": "weekly"})  # the review's new ideas
     idea = db.get_task(conn, conn.execute("SELECT id FROM tasks WHERE title = 'idea'").fetchone()[0])
     assert (idea["step"], idea["recur"]) == ("someday", None)
     # The task page: a rule posted with a waiting step (a stale form) isn't set; the one it had stays.

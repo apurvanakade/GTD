@@ -2,6 +2,7 @@
 import re
 
 from .schema import _top, atomic
+from .sql import CATEGORY_JOIN, LABEL
 
 # --- contexts --------------------------------------------------------------
 
@@ -12,6 +13,19 @@ CONTEXT_SELECT = """SELECT x.*, (SELECT count(*) FROM task_contexts tc JOIN task
 def contexts(c):
     """Every context in its dragged order, new ones on top, with `open`, its open tasks."""
     return c.execute(f"{CONTEXT_SELECT} ORDER BY x.position, x.id").fetchall()
+
+
+def context_examples(c, most=8):
+    """What each context is used for: {name: the labels of its latest `most` tasks, open or closed, newest first, a
+    repeat's instances once}, for smart add to pick a new task's contexts by (gtd.smart_add.understand())."""
+    rows = c.execute(f"""SELECT name, label FROM (
+        SELECT x.name, {LABEL} AS label, row_number() OVER (PARTITION BY x.id ORDER BY max(t.id) DESC) AS n
+        FROM contexts x JOIN task_contexts tc ON tc.context_id = x.id JOIN tasks t ON t.id = tc.task_id {CATEGORY_JOIN}
+        GROUP BY x.id, label) WHERE n <= ? ORDER BY name, n""", (most,))
+    examples = {}
+    for name, label in rows:
+        examples.setdefault(name, []).append(label)
+    return examples
 
 
 def _context_id(c, name):

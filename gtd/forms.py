@@ -1,4 +1,4 @@
-"""How a task form's input becomes task fields (task_fields_from_form()): title marks, a leading category, contexts,
+"""How a task form's input becomes task fields (task_fields_from_form()): @context marks, a leading category, contexts,
 the popup's bookmark; where a task can be filed (TARGETS, STEPS); the Due, Repeats and Remind boxes' previews."""
 import re
 from collections import namedtuple
@@ -16,11 +16,11 @@ from .core import DAY, WHEN, app, conn, digits, form_value, local_minute, local_
 NEW = "__new__"  # project_select's "＋ New project…" option (_task.html)
 SAFE_URL = ":/?#[]@!$&'*+,;=%~"  # all but ( ) and spaces, which would end a Markdown link
 CONTEXT = re.compile(r"[^\W\d_][\w-]*")  # one word, starting with a letter, so @5km and @/notes stay in a title
-TITLE_MARK = re.compile(r"\s([\^*!@])(\S[^\^*!@]*?)\s*$")  # one of TITLE_MARKS at the end of a title
+CONTEXT_MARK = re.compile(r"\s@([^\s@]+)\s*$")  # an @context at the end of a title (split_title())
 
 # A new task's title can start with its category, as the Journal sends it in plain text: "Discrete Math: grade hw".
 # One to three words before ": " (a longer lead-in is part of the title), when the category box is blank.
-CATEGORY_LEAD = re.compile(r"([^\W\d_][^\s:^*!@]*(?: [^\s:^*!@]+){0,2}):\s+(\S.*)")
+CATEGORY_LEAD = re.compile(r"([^\W\d_][^\s:@]*(?: [^\s:@]+){0,2}):\s+(\S.*)")
 
 # Where a task can be filed besides a project: the drop panel's and File to's places (task_move()), smart add's
 # suggestions (understand()) and the lists an H0 task is on. Each: the H0 step it gives (none for Reference), its
@@ -53,8 +53,8 @@ def title_lines():
 
 def task_fields_from_form(current=None, fixed=None, title=None):
     """Editable task fields present in the submitted form, read without writing anything. On an add line (no `current`
-    task) the title, or `title` in its place (one of title_lines()), may end with ^due, *repeat, !remind and @context
-    (split_title()). `fixed` fields win over the
+    task) the title, or `title` in its place (one of title_lines()), may end with @contexts (split_title()) and start
+    with its category (CATEGORY_LEAD). `fixed` fields win over the
     form's (an add line that files only one way). A project named in "＋ New project…" comes back as `new_project`,
     to be made by resolve_project() inside the route's transaction."""
     fields = {}
@@ -101,8 +101,7 @@ def task_fields_from_form(current=None, fixed=None, title=None):
         fields["title"], typed = split_title(fields["title"])
         if not fields.get("category") and (m := CATEGORY_LEAD.match(fields["title"])):  # "Discrete Math: grade hw"
             fields["category"], fields["title"] = m.groups()
-        picked = [*contexts_from_form(), *typed.pop("contexts", ())]  # contexts add up, from the picks and the title
-        fields.update(typed)  # typed into the title: wins over the line's own boxes
+        picked = [*contexts_from_form(), *typed]  # contexts add up, from the picks and the title
         if picked:
             fields["contexts"] = picked
     if fields.get("recur") and not repeats(step_after(fields, current)):
@@ -184,31 +183,15 @@ def contexts_from_form():
     return [name for name in picks if name]
 
 
-# An add line's title can end with these, in any order: "pay rent ^nov 1 *monthly !oct 30 9am @home". Each needs a
-# space before it and none after, so "Yes! do it", "a @ b", "mail bob@x.com" and a bare "!3pm" stay plain titles. Only
-# @context can be given more than once. All on the number row, typed with shift.
-TITLE_MARKS = {"^": ("due_date", parse_due), "*": ("recur", parse_recur), "!": ("remind_at", parse_reminder),
-               "@": ("contexts", parse_context)}
-
-
 def split_title(title):
-    """(title, fields) with the trailing marks peeled off the end. The first unusable one (and all before it) stays
+    """(title, contexts): the @context marks peeled off the title's end ("call bob @home @phone"), each after a space,
+    so "mail bob@x.com" and "a @ b" stay plain titles. The first that isn't a context name (and all before it) stays
     in the title, so nothing typed is lost, and is flashed."""
-    fields = {}
-    while m := TITLE_MARK.search(title):
-        name, parse = TITLE_MARKS[m.group(1)]
-        if name != "contexts" and name in fields:
-            warn(f"Only one {m.group(1)} mark: “{m.group(1)}{m.group(2)}” stays in the title.")
-            break
-        value = parse(m.group(2))
-        if not value:
-            break
-        if name == "contexts":
-            fields.setdefault(name, []).append(value)
-        else:
-            fields[name] = value
+    contexts = []
+    while (m := CONTEXT_MARK.search(title)) and (name := parse_context(m[1])):
+        contexts.append(name)
         title = title[:m.start()].rstrip()
-    return title, fields
+    return title, contexts
 
 
 def orphaned(project_id, ground, say=None):
