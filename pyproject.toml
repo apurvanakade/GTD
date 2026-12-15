@@ -19,6 +19,8 @@ dev = [
 
 [tool.uv]
 package = false
+# An older uv would rewrite uv.lock in an older format: it refuses to run instead. The server's uv must satisfy it too.
+required-version = ">=0.13.15"
 
 [tool.pytest.ini_options]
 markers = ["browser: drives real Chromium via Playwright (slow); run with -m browser"]
