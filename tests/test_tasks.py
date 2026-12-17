@@ -44,6 +44,14 @@ def test_recurring_waiting_step_and_h0_task_keep_their_place(db_conn):
     assert db.get_task(db_conn, db.complete_task(db_conn, hw, TODAY))["step"] == "waiting"
 
 
+def test_a_repeats_next_instance_starts_with_its_checklist_unticked(db_conn):
+    notes = "Before:\n- [x] weigh\n  * [X] pulse\n1. [x]\n- [ ] sleep\n- [x]note [x] stays"
+    tid = db.add_task(db_conn, "checkup", ground=1, recur="monthly", due_date="2026-10-22", notes=notes)
+    new = db.get_task(db_conn, db.complete_task(db_conn, tid, TODAY))
+    assert new["notes"] == "Before:\n- [ ] weigh\n  * [ ] pulse\n1. [ ]\n- [ ] sleep\n- [x]note [x] stays"
+    assert db.get_task(db_conn, tid)["notes"] == notes  # the done one keeps what was ticked
+
+
 def test_done_stays_on_the_page(client, conn):
     tid = db.add_task(conn, "y", step="next", ground=1)
     r = client.post(f"/tasks/{tid}/complete", headers={"Referer": f"http://localhost/tasks/{tid}"})
