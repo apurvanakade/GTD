@@ -24,7 +24,7 @@
 .ctx [class^="c-"], .band > summary [class^="c-"], .ctx-menu .name [class^="c-"], .context-list .at[class*=" c-"] { color: var(--k); }
 /* External calendars' events (GTD_CALENDARS): read-only, so no tint and a grey stripe. */
 .x { --k: var(--muted); }
-/* Done and Someday fold into bands. */
+/* Done, Next and Someday fold into bands. */
 .band { margin-top: 14px; }
 .band > summary { font-size: var(--fs-s); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; padding: 4px 0; list-style: none; }
 .band > summary::-webkit-details-marker { display: none; }
