@@ -175,10 +175,8 @@ Env vars:
 
 ## Tests
 
-Every change must be verified before it is called done:
-1. For a change in behavior (a GTD rule, a route, a query, date math, JS), write or extend a test that fails without the change, and watch it fail first.
-2. Run the whole suite (`uv run pytest`; with template or JS changes, `uv run pytest -m ""`).
-3. Click through the real app (`GTD dev`) for anything visual.
+- A change in behavior (a GTD rule, a route, a query, date math, JS) gets a test that fails without it.
+- Template and JS changes need the browser tests (`uv run pytest -m ""`); plain `uv run pytest` skips them.
 
 Keep the suite from piling up:
 - Extend the existing test for a feature rather than adding one.
