@@ -285,8 +285,8 @@ def test_task_lists_keep_a_dragged_order(client, conn):
 
 
 def test_next_lists_only_what_can_be_done_now(client, conn):
-    """Next is the undated next actions, one dragged list; a dated one (any date, a repeat, a project's) is the
-    calendar's: on its day, then in the Agenda while overdue (Allen's hard landscape)."""
+    """Next is the undated next actions, in one dragged order, banded by context; a dated one (any date, a repeat, a
+    project's) is the calendar's: on its day, then in the Agenda while overdue (Allen's hard landscape)."""
     pid, sid = db.add_project(conn, "P"), db.add_project(conn, "S")
     for title, due in [("od", "2026-10-20"), ("td", "2026-10-22"), ("wk", "2026-10-25")]:
         db.add_task(conn, title, step="next", ground=1, due_date=due)
@@ -303,7 +303,7 @@ def test_next_lists_only_what_can_be_done_now(client, conn):
     assert re.findall(r'class="title"[^>]*>([^<]*)<', html) == listed  # newest first until dragged
     assert "waiting step" not in html
     assert not any(t in html for t in ("dated step", "overdue step", "weekly far"))  # dated: the calendar's
-    assert '<details class="band"' not in html and html.count('data-reorder="/tasks/order"') == 1
+    assert '<details class="band"' in html and html.count('data-reorder="/tasks/order"') == 1  # no context: one band
     assert 'title="Ground level' in html  # H0's tag where a project's would be
     assert [t["title"] for t in db.next_list(conn)] == ["step", "another project's", "free"]
     assert not any(p["stalled"] for p in db.projects(conn))  # a dated next action is still its project's next
@@ -312,6 +312,24 @@ def test_next_lists_only_what_can_be_done_now(client, conn):
     month = client.get("/calendar?m=2026-10").get_data(as_text=True)
     assert all(t in month for t in ("od", "td", "wk", "weekly", "overdue step"))
     assert "dated step" in client.get("/calendar?m=2026-11").get_data(as_text=True)
+
+
+def test_next_is_banded_by_context(client, conn):
+    """Next's contexts are its lists (Allen's @calls, @home): a band per context, in the contexts' order, each task in
+    its first context's only, "No context" last; each band keeps Next's dragged order."""
+    ids = {t: db.add_task(conn, t, step="next", ground=1) for t in ("a", "b", "c", "d", "e")}
+    for t, names in {"a": ["home"], "b": ["calls", "home"], "d": ["home"], "e": ["calls"]}.items():
+        db.set_task_contexts(conn, ids[t], names)
+    db.reorder_contexts(conn, [x["id"] for x in sorted(db.contexts(conn), key=lambda x: x["name"] != "home")])
+    html = client.get("/next").get_data(as_text=True)
+    bands = re.findall(r'<details class="band" data-band="([^"]*)"[^>]*>\s*<summary>(.*?)</summary>(.*?)</details>', html, re.S)
+    assert [(key, re.sub(r"<[^>]+>", "", head).split()) for key, head, _ in bands] == [
+        ("x:home", ["@home", "3"]), ("x:calls", ["@calls", "1"]), ("none", ["No", "context", "1"])]
+    assert [re.findall(r'class="title"[^>]*>([^<]*)<', rows) for *_, rows in bands] == [["d", "b", "a"], ["e"], ["c"]]
+    assert 'class="c-' in bands[0][1]  # the band's @ in its context's color
+    client.set_cookie("contexts", str(next(x["id"] for x in db.contexts(conn) if x["name"] == "calls")))
+    html = client.get("/next").get_data(as_text=True)  # filtered: by the first ticked context, so b is a call
+    assert re.findall(r'data-band="([^"]*)"', html) == ["x:calls"] and re.findall(r'class="title"[^>]*>([^<]*)<', html) == ["e", "b"]
 
 
 def test_saving_a_task_stays_on_its_page(client, conn):

@@ -50,7 +50,7 @@ document.addEventListener('click', e => {
   document.querySelectorAll(`li.task[data-id="${li.dataset.id}"] .suggested`).forEach(s => s.remove());
   post(`/tasks/${li.dataset.id}/unsuggest`);
 });
-// Done's and Someday's bands: remember which you opened or folded, per page. Only a click is saved: a band that starts open fires
+// Done's, Next's and Someday's bands: remember which you opened or folded, per page. Only a click is saved: a band that starts open fires
 // 'toggle' too, which would freeze today's default.
 const foldKey = d => `fold:${location.pathname}:${d.dataset.band}`;
 export const restoreBands = () => document.querySelectorAll('details.band').forEach(d => {

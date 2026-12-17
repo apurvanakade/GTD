@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 from flask import abort, flash, g, get_flashed_messages, redirect, render_template, request, url_for
 
 import db
-from .core import (FILTERED_VIEWS, OVERLAYS, app, back, chosen_contexts, conn, fetch_or_back, form_ids, form_value,
+from .core import (FILTERED_VIEWS, OVERLAYS, all_contexts, app, back, chosen_contexts, conn, fetch_or_back, form_ids, form_value,
                    horizon_url, local_date, midnight, today, warn)
 from .forms import CATEGORY_LEAD, context_name, contexts_from_form, task_fields_from_form
 
@@ -32,9 +32,25 @@ def inbox():
 
 @app.route("/next")
 def next_view():
-    done = completed()
-    return render_template("next.html", tasks=filtered(db.next_list(conn())), 
+    done, tasks = completed(), filtered(db.next_list(conn()))
+    return render_template("next.html", tasks=tasks, groups=context_groups(tasks),
                            **{**done, "done_tasks": filtered(done["done_tasks"])})
+
+
+def context_groups(tasks):
+    """Next's sub-lists (Allen's @calls, @home): one per context, in the contexts' order, then "No context", each as
+    (key, context name or None, rows) in the list's order. A task is in one band only: its first context's, or with
+    the filter on, its first ticked context's, so a filtered page shows only the ticked contexts' bands. The key (its
+    fold's memory) is `x:` and the name, a context's name being unique whatever the case; `none` for no context."""
+    chosen = {x["name"].lower() for x in chosen_contexts()}
+    order = [x["name"] for x in all_contexts() if not chosen or x["name"].lower() in chosen]
+    place = {n.lower(): i for i, n in enumerate(order)}
+    groups = {}
+    for t in tasks:
+        mine = [place[n.lower()] for n in (t["contexts"] or "").split() if n.lower() in place]
+        groups.setdefault(min(mine) if mine else len(order), []).append(t)
+    return [(f"x:{order[i].lower()}", order[i], groups[i]) if i < len(order) else ("none", None, groups[i])
+            for i in sorted(groups)]
 
 
 @app.route("/waiting")

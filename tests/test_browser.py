@@ -285,6 +285,22 @@ def test_smart_add_on_the_calendar_redraws_its_days(page, live, conn, fake_ai):
     assert page.locator(".day-dialog").evaluate("d => d.open")
 
 
+def test_smart_add_on_next_moves_a_task_to_its_contexts_band(page, live, conn, fake_ai):
+    """Next's bands are its contexts: a context read from the title moves the row to that context's band."""
+    db.set_task_contexts(conn, db.add_task(conn, "call mom", step="next", ground=1), ["calls"])
+    fake_ai.answer = {"title": "ring the plumber", "category": "", "due": "", "recur": "", "remind": "",
+                      "contexts": ["calls"], "list": "", "project": "", "reason": ""}
+    page.goto(live + "/next")
+    title = page.locator("main form.capture [name=title]")
+    title.fill("ring the plumber")
+    page.locator("main form.capture [name=project_id]").select_option("h0")  # filed to Next as it's added
+    title.press("Enter")
+    calls = page.locator('details.band[data-band="x:calls"]')
+    calls.locator("li.task:not(.reading)", has_text="ring the plumber").wait_for()
+    assert calls.locator("summary b").inner_text() == "2"
+    assert not page.locator('details.band[data-band="none"] li.task', has_text="ring the plumber").count()
+
+
 def test_plus_inbox_dialog_captures(page, live, conn):
     page.goto(live + "/projects")
     page.click(".add-inbox")
