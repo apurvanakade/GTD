@@ -21,10 +21,10 @@
 .c-0 { --k: light-dark(#0f766e, #2dd4bf); } .c-1 { --k: light-dark(#7c3aed, #a78bfa); }
 .c-2 { --k: light-dark(#c026d3, #e879f9); } .c-3 { --k: light-dark(#4d7c0f, #a3e635); }
 .c-4 { --k: light-dark(#0369a1, #38bdf8); } .c-5 { --k: light-dark(#be185d, #f472b6); }
-.ctx [class^="c-"], .ctx-menu .name [class^="c-"], .context-list .at[class*=" c-"] { color: var(--k); }
+.ctx [class^="c-"], .band > summary [class^="c-"], .ctx-menu .name [class^="c-"], .context-list .at[class*=" c-"] { color: var(--k); }
 /* External calendars' events (GTD_CALENDARS): read-only, so no tint and a grey stripe. */
 .x { --k: var(--muted); }
-/* Done and Someday fold into bands. */
+/* Done, Next and Someday fold into bands. */
 .band { margin-top: 14px; }
 .band > summary { font-size: var(--fs-s); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; cursor: pointer; padding: 4px 0; list-style: none; }
 .band > summary::-webkit-details-marker { display: none; }

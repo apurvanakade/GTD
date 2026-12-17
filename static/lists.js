@@ -10,7 +10,7 @@ import {post, refreshNav, toast} from './net.js';
 // redrawn page. A move redraws any page where it asks (Waiting: a waiting step stays waiting), for a target whose tasks
 // the page also lists (`data-stays`: H0 on Next), or with no drop panel (the Agenda, a project page, Search: a filed
 // row may stay, changed).
-// A band's count (Someday's, `details.band > summary > b`) after rows left it or were ticked off in place: its open
+// A band's count (Next's, Someday's: `details.band > summary > b`) after rows left it or were ticked off in place: its open
 // rows. A band left with no row hides. Only the given rows' bands, so Done's (closed rows) never recount.
 export const bandsOf = rows => new Set([...rows].map(li => li.closest('details.band')).filter(Boolean));
 export function recount(bands) {
@@ -50,7 +50,7 @@ document.addEventListener('click', e => {
   document.querySelectorAll(`li.task[data-id="${li.dataset.id}"] .suggested`).forEach(s => s.remove());
   post(`/tasks/${li.dataset.id}/unsuggest`);
 });
-// Done's and Someday's bands: remember which you opened or folded, per page. Only a click is saved: a band that starts open fires
+// Done's, Next's and Someday's bands: remember which you opened or folded, per page. Only a click is saved: a band that starts open fires
 // 'toggle' too, which would freeze today's default.
 const foldKey = d => `fold:${location.pathname}:${d.dataset.band}`;
 export const restoreBands = () => document.querySelectorAll('details.band').forEach(d => {
@@ -218,7 +218,7 @@ export function draggedTasks(li) {
   const tasksTo = (rows, tab) => fileTasks(`/tasks/to/${tab}`, rows, {},
     tab === 'timer' || !rows.every(li => li.matches('main ul.tasks > li.task')));
 })();
-// Tick off a task in place instead of reloading the page; its Agenda heading's or Someday band's count drops (recount())
+// Tick off a task in place instead of reloading the page; its Agenda heading's or band's (Next, Someday) count drops (recount())
 // and the nav's dots are refetched.
 // The struck-out row turns into a done row: a ✓ and Revive instead of its buttons, so a click opens it and can't
 // finish it twice.
