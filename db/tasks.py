@@ -1,4 +1,5 @@
 """Tasks: made, filed, ordered, closed and revived, and the lists they show in."""
+import re
 from datetime import date
 
 import recur
@@ -214,10 +215,15 @@ def revive_task(c, id):
     _reopen_project(c, id)
 
 
+# A ticked checklist box ("- [x]", as notes.js's TICKED_ALL): a repeat's next instance starts with it unticked.
+TICKED = re.compile(r"^(\s*(?:[-*+]|\d+[.)]) \[)[xX](\](?: |$))", re.M)
+
+
 @atomic
 def complete_task(c, id, today, now=None):
     """Mark done (stopping its timer); a recurring task spawns its next instance. Returns the new task id or None.
-    A next step's instance comes back as a later step: picking the next action stays a conscious decision.
+    A next step's instance comes back as a later step: picking the next action stays a conscious decision. Its notes'
+    checklist starts unticked.
     Like abandoning, it leaves the task where it was (an inbox item stays one), so revive_task() undoes it."""
     t = get_task(c, id)
     if t is None or t["state"] != "open":
@@ -232,7 +238,8 @@ def complete_task(c, id, today, now=None):
         due = date.fromisoformat(t["due_date"]) if t["due_date"] else None
         next_due = recur.next_due(t["recur"], due, today)
         step = "later" if t["step"] == "next" and t["project_id"] else t["step"]
-        new_id = add_task(c, t["title"], today=today, notes=t["notes"], step=step, project_id=t["project_id"],
+        notes = t["notes"] and TICKED.sub(r"\1 \2", t["notes"])
+        new_id = add_task(c, t["title"], today=today, notes=notes, step=step, project_id=t["project_id"],
                           ground=t["ground"], recur=t["recur"], position=t["position"], due_date=next_due.isoformat(),
                           category=t["category"])
         c.execute("INSERT INTO task_areas (task_id, area_id) SELECT ?, area_id FROM task_areas WHERE task_id = ?",
